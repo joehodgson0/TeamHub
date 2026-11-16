@@ -184,6 +184,37 @@ export default function Settings() {
         )}
 
         <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Club management</Text>
+          <Text style={styles.sectionDescription}>
+            Request ClubManager access or check an application already under review.
+          </Text>
+          <TouchableOpacity
+            style={styles.managementRow}
+            onPress={() => router.push('/(auth)/club-manager-apply')}
+            accessibilityRole="button"
+            accessibilityLabel="Apply to manage a club"
+          >
+            <View style={styles.managementContent}>
+              <Text style={styles.managementTitle}>Apply to manage a club</Text>
+              <Text style={styles.managementDescription}>Choose an existing club or request a new one.</Text>
+            </View>
+            <ChevronRight size={20} color="#6B7280" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.managementRow}
+            onPress={() => router.push('/(auth)/club-manager-status')}
+            accessibilityRole="button"
+            accessibilityLabel="Check ClubManager application status"
+          >
+            <View style={styles.managementContent}>
+              <Text style={styles.managementTitle}>Application status</Text>
+              <Text style={styles.managementDescription}>View approval status and administrator notes.</Text>
+            </View>
+            <ChevronRight size={20} color="#6B7280" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.section}>
           <Text style={styles.sectionTitle}>Account Information</Text>
           <View style={styles.infoCard}>
             <Text style={styles.label}>Name</Text>

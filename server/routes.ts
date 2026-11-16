@@ -16,7 +16,7 @@ import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
 import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
-import { cancelClubFeeAssignment, createClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
+import { cancelClubFeeAssignment, createClubFeePlan, deactivateClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
 import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
@@ -67,7 +67,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = await storage.getUser(userId);
     if (!user) return false;
     if (user.roles?.includes("admin")) return true;
-    return user.clubId === clubId && user.roles?.includes("clubManager") === true;
+    const activeClubId = user.activeClubId || user.clubId;
+    return activeClubId === clubId && user.clubMemberships?.some(
+      (membership) => membership.clubId === clubId && membership.roles.includes("clubManager"),
+    ) === true;
   };
 
   const createDependentRequestSchema = z.object({
@@ -489,6 +492,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
       if (!userId || !user) return res.status(401).json({ success: false, error: "Sign in to apply" });
+      const applicantName = user.firstName
+        ? [user.firstName, user.lastName].filter(Boolean).join(" ")
+        : user.email;
 
       if (!parsed.data.requestNewClub) {
         const club = await storage.getClub(parsed.data.requestedClubId!);
@@ -496,7 +502,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const result = await createClubManagerApplication({
         userId,
-        applicantName: parsed.data.applicantName,
+        applicantName,
         requestedClubName: parsed.data.requestedClubName,
         requestedClubId: parsed.data.requestedClubId || null,
         requestNewClub: parsed.data.requestNewClub,
@@ -2952,7 +2958,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
 
         // Update fee assignment
-        const assignment = await storage.getFeeAssignment(payment.feeAssignmentId);
+        const assignment = payment.feeAssignmentId
+          ? await storage.getFeeAssignment(payment.feeAssignmentId)
+          : undefined;
         if (assignment) {
           const newAmountPaid = assignment.amountPaid + payment.amount;
           const newStatus = newAmountPaid >= assignment.amountDue ? "paid" : "partial";
@@ -2976,7 +2984,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
 
         // Update fee assignment back to pending
-        const assignment = await storage.getFeeAssignment(payment.feeAssignmentId);
+        const assignment = payment.feeAssignmentId
+          ? await storage.getFeeAssignment(payment.feeAssignmentId)
+          : undefined;
         if (assignment) {
           const newAmountPaid = Math.max(0, assignment.amountPaid - event.amount);
           await storage.updateFeeAssignment(assignment.id, {
@@ -3071,15 +3081,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Enrich with fee and player details
       const enrichedPayments = await Promise.all(
         payments.map(async (payment) => {
-          const assignment = await storage.getFeeAssignment(payment.feeAssignmentId);
           let feeName = "Unknown Fee";
           let playerName = "Unknown";
-
-          if (assignment) {
-            const fee = await storage.getFee(assignment.feeId);
-            const player = await storage.getPlayer(assignment.playerId);
-            feeName = fee?.name || "Unknown Fee";
-            playerName = player?.name || "Unknown";
+          if (payment.feeAssignmentId) {
+            const assignment = await storage.getFeeAssignment(payment.feeAssignmentId);
+            if (assignment) {
+              const fee = await storage.getFee(assignment.feeId);
+              const player = await storage.getPlayer(assignment.playerId);
+              feeName = fee?.name || "Unknown Fee";
+              playerName = player?.name || "Unknown";
+            }
+          } else if (payment.memberFeeAssignmentId) {
+            const assignments = await getMyFeeAssignments(userId);
+            const assignment = assignments.memberAssignments.find((row) => row.assignment.id === payment.memberFeeAssignmentId);
+            feeName = assignment?.fee.name || "Coach fee";
+            playerName = "Coach";
           }
 
           return {
@@ -3113,7 +3129,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = userId ? await storage.getUser(userId) : undefined;
     if (!userId || !user) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
-      const assignments = await getMyFeeAssignments(userId);
+      const assignments = await getMyFeeAssignments(userId, user.activeClubId);
       res.json({ success: true, ...assignments });
     } catch (error) {
       console.error("Get personal fee schedule error:", error);
@@ -3157,6 +3173,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post("/api/club-manager/fees/:clubId/plans/:planId/deactivate", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    try {
+      const result = await deactivateClubFeePlan(req.params.clubId, req.params.planId);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      res.status(code === "FEE_PLAN_NOT_FOUND" ? 404 : 400).json({ success: false, error: code || "Could not deactivate fee schedule" });
+    }
+  });
+
   app.get("/api/club-manager/fees/:clubId/overview", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
@@ -3192,9 +3223,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/payments/mock-methods", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    if (process.env.NODE_ENV === "production") return res.json({ success: true, enabled: false, methods: [] });
     try {
-      res.json({ success: true, methods: await getMockPaymentMethods(userId) });
+      res.json({ success: true, enabled: true, methods: await getMockPaymentMethods(userId) });
     } catch (error) {
       console.error("Get simulated payment methods error:", error);
       res.status(500).json({ success: false, error: "Could not load saved test methods" });
@@ -3260,7 +3291,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(403).json({ success: false, error: "You cannot pay this fee" });
         }
       } else {
-        const ownAssignments = await getMyFeeAssignments(userId);
+        const ownAssignments = await getMyFeeAssignments(userId, user.activeClubId);
         const assignment = ownAssignments.memberAssignments.find((row) => row.assignment.id === parsed.data.assignmentId);
         if (!assignment || assignment.assignment.clubId !== user.activeClubId || !user.roles.includes("coach")) {
           return res.status(403).json({ success: false, error: "You cannot pay this fee" });

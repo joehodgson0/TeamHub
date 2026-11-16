@@ -198,6 +198,7 @@ export async function requestCoachRefund(input: {
   destinationLabel: string;
 }) {
   return db.transaction(async (tx) => {
+    await tx.execute(sql`select id from payments where id = ${input.paymentId} for update`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, input.paymentId));
     if (!payment || !payment.memberFeeAssignmentId || payment.paidByUserId !== input.userId) {
       throw new Error("COACH_PAYMENT_NOT_FOUND");
@@ -236,6 +237,7 @@ export async function decideCoachRefund(input: {
   note?: string;
 }) {
   return db.transaction(async (tx) => {
+    await tx.execute(sql`select id from refund_requests where id = ${input.requestId} for update`);
     const [request] = await tx.select().from(refundRequests).where(eq(refundRequests.id, input.requestId));
     if (!request) throw new Error("REFUND_NOT_FOUND");
     if (request.clubId !== input.activeClubId) throw new Error("CLUB_ACCESS_DENIED");
@@ -253,6 +255,7 @@ export async function decideCoachRefund(input: {
       return updated;
     }
 
+    await tx.execute(sql`select id from payments where id = ${request.paymentId} for update`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, request.paymentId));
     if (!payment || !payment.memberFeeAssignmentId) throw new Error("PAYMENT_NOT_REFUNDABLE");
     const [assignment] = await tx.select().from(memberFeeAssignments)
@@ -261,14 +264,13 @@ export async function decideCoachRefund(input: {
     if (request.amount > payment.amount - payment.refundedAmount) throw new Error("REFUND_EXCEEDS_REMAINING");
 
     const refundedAmount = payment.refundedAmount + request.amount;
-    const commissionReturned = Math.min(
-      payment.platformFeeAmount,
-      Math.round((payment.platformFeeAmount * request.amount) / payment.amount),
-    );
+    const originalCommission = Math.round((payment.amount * payment.commissionBps) / 10000);
+    const newPlatformFeeAmount = Math.max(0, originalCommission - Math.round((originalCommission * refundedAmount) / payment.amount));
+    const commissionReturned = Math.max(0, payment.platformFeeAmount - newPlatformFeeAmount);
     await tx.update(payments).set({
       refundedAmount,
       status: refundedAmount >= payment.amount ? "refunded" : "partially_refunded",
-      platformFeeAmount: payment.platformFeeAmount - commissionReturned,
+      platformFeeAmount: newPlatformFeeAmount,
       clubNetAmount: Math.max(0, payment.clubNetAmount - request.amount + commissionReturned),
     }).where(eq(payments.id, payment.id));
     const amountPaid = Math.max(0, assignment.amountPaid - request.amount);

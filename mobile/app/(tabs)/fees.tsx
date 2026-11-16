@@ -5,6 +5,9 @@ import { API_BASE_URL } from '@/lib/config';
 import { apiRequest } from '@/lib/queryClient';
 import { invalidateFeeData, refreshAllVisibleData } from '@/lib/queryKeys';
 import { useState } from 'react';
+import MyFeeAssignments from '@/components/fees/MyFeeAssignments';
+import ClubManagerFees from '@/components/fees/ClubManagerFees';
+import AdminClubControls from '@/components/fees/AdminClubControls';
 
 interface ChildStatus {
   playerId: string;
@@ -189,26 +192,15 @@ function AdminScheduleSummary({ clubId }: { clubId?: string }) {
 }
 
 export default function Fees() {
-  const { user, isAdmin, isCoach, isParent } = useUser();
+  const { user, isAdmin, isCoach, isParent, isClubManager, setActiveClub } = useUser();
   const [refreshing, setRefreshing] = useState(false);
+  const clubId = user?.activeClubId || user?.clubId;
 
   const onRefresh = async () => {
     setRefreshing(true);
     await refreshAllVisibleData();
     setRefreshing(false);
   };
-
-  if (!isAdmin) {
-    return (
-      <View style={styles.comingSoonContainer}>
-        <Text style={styles.comingSoonEmoji}>✨</Text>
-        <Text style={styles.comingSoonTitle}>Coming soon!</Text>
-        <Text style={styles.comingSoonText}>
-          Fees and payments are being set up for your club. Check back soon.
-        </Text>
-      </View>
-    );
-  }
 
   return (
     <ScrollView
@@ -217,9 +209,27 @@ export default function Fees() {
     >
       <View style={styles.content}>
         <Text style={styles.title}>Fees & Payments</Text>
-        <AdminScheduleSummary clubId={user?.clubId} />
-        {isParent && user && <ParentFeeStatus userId={user.id} />}
-        {isCoach && <CoachTeamStatus clubId={user?.clubId} teamIds={user?.teamIds} />}
+        {(user?.clubMemberships?.length || 0) > 1 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Active club</Text>
+            <View style={styles.teamPicker}>
+              {user?.clubMemberships?.map((membership) => (
+                <TouchableOpacity
+                  key={membership.clubId}
+                  style={[styles.teamChip, clubId === membership.clubId && styles.teamChipActive]}
+                  onPress={() => setActiveClub(membership.clubId).catch((error) => Alert.alert('Could not switch clubs', error.message))}
+                >
+                  <Text style={[styles.teamChipText, clubId === membership.clubId && styles.teamChipTextActive]}>{membership.clubName}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+        {isAdmin && <AdminClubControls />}
+        {(isClubManager || isAdmin) && clubId && <ClubManagerFees clubId={clubId} />}
+        {(isParent || isCoach) && <MyFeeAssignments />}
+        {isCoach && <CoachTeamStatus clubId={clubId} teamIds={user?.teamIds} />}
+        {!isAdmin && !isClubManager && !isCoach && !isParent && <Text style={styles.emptyText}>Fees are not available for this account.</Text>}
       </View>
     </ScrollView>
   );

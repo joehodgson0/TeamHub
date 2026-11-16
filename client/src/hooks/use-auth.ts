@@ -57,6 +57,14 @@ export function useAuth() {
     }
   };
 
+  const switchActiveClub = async (clubId: string) => {
+    await apiRequest("POST", "/api/auth/active-club", { clubId });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/user-session"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] }),
+    ]);
+  };
+
   const logout = async () => {
     // Clear local cache
     queryClient.clear();
@@ -83,6 +91,7 @@ export function useAuth() {
     isAuthenticated: !!user,
     updateUserRoles,
     associateWithClub,
+    switchActiveClub,
     logout,
     // Helper method to check if user has a specific role
     hasRole: (role: "coach" | "parent" | "admin" | "clubManager") => user?.roles?.includes(role) || false,

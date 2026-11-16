@@ -7,8 +7,10 @@ export interface User {
   email: string;
   firstName: string;
   lastName: string;
-  roles?: ('coach' | 'parent' | 'admin')[];
+  roles?: ('coach' | 'parent' | 'admin' | 'clubManager')[];
   clubId?: string;
+  activeClubId?: string;
+  clubMemberships?: Array<{ clubId: string; clubName: string; roles: ('coach' | 'parent' | 'clubManager')[] }>;
   teamIds?: string[];
 }
 
@@ -16,12 +18,14 @@ interface UserContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  hasRole: (role: 'coach' | 'parent' | 'admin') => boolean;
+  hasRole: (role: 'coach' | 'parent' | 'admin' | 'clubManager') => boolean;
   isCoach: boolean;
   isParent: boolean;
   isAdmin: boolean;
+  isClubManager: boolean;
   logout: () => Promise<void>;
   updateUserRoles: (userId: string, roles: ('coach' | 'parent')[]) => Promise<void>;
+  setActiveClub: (clubId: string) => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
@@ -127,6 +131,18 @@ export function UserProvider({ children }: { children: ReactNode }) {
     setTimeout(() => fetchUser(true), 100);
   }, [fetchUser]);
 
+  const setActiveClub = useCallback(async (clubId: string) => {
+    const response = await fetch(`${API_BASE_URL}/api/auth/active-club`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ clubId }),
+    });
+    if (!response.ok) throw new Error('Could not switch clubs');
+    await fetchUser(true);
+    await queryClient.invalidateQueries();
+  }, [fetchUser]);
+
   const refreshUser = useCallback(() => fetchUser(true), [fetchUser]);
 
   // Memoize context value to prevent unnecessary re-renders
@@ -134,14 +150,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
     user,
     isAuthenticated: !!user,
     isLoading,
-    hasRole: (role: 'coach' | 'parent' | 'admin') => user?.roles?.includes(role) ?? false,
+    hasRole: (role: 'coach' | 'parent' | 'admin' | 'clubManager') => user?.roles?.includes(role) ?? false,
     isCoach: user?.roles?.includes('coach') ?? false,
     isParent: user?.roles?.includes('parent') ?? false,
     isAdmin: user?.roles?.includes('admin') ?? false,
+    isClubManager: user?.roles?.includes('clubManager') ?? false,
     logout,
     updateUserRoles,
+    setActiveClub,
     refreshUser,
-  }), [user, isLoading, logout, updateUserRoles, refreshUser]);
+  }), [user, isLoading, logout, updateUserRoles, setActiveClub, refreshUser]);
 
   return (
     <UserContext.Provider value={contextValue}>

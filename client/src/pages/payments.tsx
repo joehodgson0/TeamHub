@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ArrowDownLeft, ArrowUpRight, ReceiptText, RotateCw } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
 
 type Row = Record<string, any>;
 const rows = (value: any, keys: string[]): Row[] => {
@@ -20,9 +21,13 @@ const badgeClass = (status?: string) => ["completed", "succeeded", "approved", "
 
 export default function Payments() {
   const paymentQuery = useQuery({ queryKey: ["/api/payments/history"] });
+  const mockStatusQuery = useQuery({ queryKey: ["/api/payments/mock-methods"] });
   const refundQuery = useQuery({ queryKey: ["/api/payments/refund-requests/mine"] });
+  const { hasRole } = useAuth();
+  const isCoach = hasRole("coach");
   const payments = rows(paymentQuery.data, ["payments", "paymentHistory"]);
   const refunds = rows(refundQuery.data, ["refundRequests", "refunds", "items"]);
+  const mockEnabled = (mockStatusQuery.data as Row | undefined)?.enabled !== false;
   const [refundAmounts, setRefundAmounts] = useState<Record<string, string>>({});
   const [destinations, setDestinations] = useState<Record<string, string>>({});
   const refundMutation = useMutation({
@@ -57,7 +62,7 @@ export default function Payments() {
           const unrefunded = Math.max(0, Number(payment.amount || 0) - Number(payment.refundedAmount || 0));
           const refundable = ["completed", "succeeded", "paid", "partially_refunded"].includes(payment.status) && unrefunded > 0;
           return <div key={payment.id} className="rounded-xl border border-border p-4"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{payment.fee?.name || payment.feeName || payment.description || "Club fee payment"}</h3><Badge className={`capitalize ${badgeClass(payment.status)}`}>{payment.status || "recorded"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{payment.createdAt ? new Date(payment.createdAt).toLocaleString("en-GB") : `Payment ${payment.id}`}{payment.commissionBps != null ? ` · Commission ${(Number(payment.commissionBps) / 100).toFixed(2)}%` : ""}</p><p className="mt-2 text-xs text-muted-foreground">Platform fee {pound(payment.platformFeeAmount)} · Club receives {pound(payment.clubNetAmount)}</p></div><p className="text-xl font-bold">{pound(payment.amount)}</p></div>
-            {refundable && <details className="mt-4 border-t border-border pt-3"><summary className="cursor-pointer text-sm font-semibold text-primary">Request a refund</summary><div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><div className="space-y-1"><Label htmlFor={`refund-amount-${payment.id}`} className="text-xs">Amount (£), up to {pound(unrefunded)}</Label><Input id={`refund-amount-${payment.id}`} type="number" min="0.01" max={(unrefunded / 100).toFixed(2)} step="0.01" value={refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)} onChange={(e) => setRefundAmounts((prev) => ({ ...prev, [String(payment.id)]: e.target.value }))} /></div><div className="space-y-1"><Label htmlFor={`refund-destination-${payment.id}`} className="text-xs">Destination label</Label><Input id={`refund-destination-${payment.id}`} value={destinations[String(payment.id)] ?? "Original payment method"} onChange={(e) => setDestinations((prev) => ({ ...prev, [String(payment.id)]: e.target.value }))} maxLength={80} /></div><Button size="sm" disabled={refundMutation.isPending || !(Number(refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)) > 0) || Number(refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)) * 100 > unrefunded} onClick={() => refundMutation.mutate(payment)}>Submit request</Button></div></details>}
+             {refundable && isCoach && (mockEnabled ? <details className="mt-4 border-t border-border pt-3"><summary className="cursor-pointer text-sm font-semibold text-primary">Request a refund</summary><div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><div className="space-y-1"><Label htmlFor={`refund-amount-${payment.id}`} className="text-xs">Amount (£), up to {pound(unrefunded)}</Label><Input id={`refund-amount-${payment.id}`} type="number" min="0.01" max={(unrefunded / 100).toFixed(2)} step="0.01" value={refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)} onChange={(e) => setRefundAmounts((prev) => ({ ...prev, [String(payment.id)]: e.target.value }))} /></div><div className="space-y-1"><Label htmlFor={`refund-destination-${payment.id}`} className="text-xs">Destination label</Label><Input id={`refund-destination-${payment.id}`} value={destinations[String(payment.id)] ?? "Original payment method"} onChange={(e) => setDestinations((prev) => ({ ...prev, [String(payment.id)]: e.target.value }))} maxLength={80} /></div><Button size="sm" disabled={refundMutation.isPending || !(Number(refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)) > 0) || Number(refundAmounts[String(payment.id)] ?? (unrefunded / 100).toFixed(2)) * 100 > unrefunded} onClick={() => refundMutation.mutate(payment)}>Submit request</Button></div></details> : <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">Refund requests are unavailable in this environment.</p>)}
           </div>;
         })}
         {refundMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{refundMutation.error.message}</p>}

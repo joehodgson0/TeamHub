@@ -44,7 +44,7 @@ export async function getMyClubManagerApplications(userId: string) {
 }
 
 export async function getPendingClubManagerApplications() {
-  return db
+  const rows = await db
     .select({
       application: clubManagerApplications,
       email: users.email,
@@ -54,6 +54,7 @@ export async function getPendingClubManagerApplications() {
     .from(clubManagerApplications)
     .innerJoin(users, eq(users.id, clubManagerApplications.userId))
     .where(eq(clubManagerApplications.status, "pending"));
+  return rows.map(({ application, ...account }) => ({ ...application, ...account }));
 }
 
 function createClubCode(): string {
@@ -99,11 +100,16 @@ export async function reviewClubManagerApplication(input: {
       if (input.targetClubId) throw new Error("NEW_CLUB_CANNOT_USE_EXISTING_ID");
       const id = `club_${randomUUID()}`;
       let code = createClubCode();
-      for (let attempt = 0; attempt < 5; attempt += 1) {
+      let unique = false;
+      for (let attempt = 0; attempt < 10; attempt += 1) {
         const [existing] = await tx.select({ id: clubs.id }).from(clubs).where(eq(clubs.code, code));
-        if (!existing) break;
+        if (!existing) {
+          unique = true;
+          break;
+        }
         code = createClubCode();
       }
+      if (!unique) throw new Error("CLUB_CODE_GENERATION_FAILED");
       const [created] = await tx
         .insert(clubs)
         .values({ id, name: application.requestedClubName.trim(), code })

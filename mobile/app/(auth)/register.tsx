@@ -150,6 +150,13 @@ export default function Register() {
             Already have an account? Sign in
           </Text>
 
+          <Text
+            style={styles.link}
+            onPress={() => router.push('/(auth)/club-manager-apply')}
+          >
+            I am a club manager
+          </Text>
+
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => router.push('/(auth)/landing')}

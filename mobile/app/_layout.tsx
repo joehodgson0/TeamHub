@@ -16,14 +16,15 @@ function RootLayoutNav() {
     const inAuthGroup = segments[0] === '(auth)';
     const inTabsGroup = segments[0] === '(tabs)';
     const inTeamInvite = segments[0] === 'team-invite';
+    const inClubManagerFlow = inAuthGroup && ['club-manager-apply', 'club-manager-status'].includes(String(segments[1] || ''));
 
     if (inTeamInvite) {
       return;
     } else if (!isAuthenticated && !inAuthGroup) {
       router.replace('/(auth)/landing');
-    } else if (isAuthenticated && !user?.roles?.length) {
+    } else if (isAuthenticated && !user?.roles?.length && inTabsGroup) {
       router.replace('/(auth)/role-selection');
-    } else if (isAuthenticated && user?.roles?.length && !inTabsGroup) {
+    } else if (isAuthenticated && user?.roles?.length && !inTabsGroup && !inClubManagerFlow) {
       router.replace('/(tabs)');
     }
   }, [isAuthenticated, user, segments, isLoading]);

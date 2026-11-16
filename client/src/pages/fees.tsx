@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CalendarDays, CircleDollarSign, ClipboardList, CreditCard, Plus, RefreshCw, ShieldCheck, Users } from "lucide-react";
 
 type AnyRecord = Record<string, any>;
@@ -33,6 +34,11 @@ function MyFees() {
   const methodsQuery = useQuery({ queryKey: ["/api/payments/mock-methods"] });
   const [newMethodLabel, setNewMethodLabel] = useState("");
   const [methodType, setMethodType] = useState("card");
+  const [checkoutAssignment, setCheckoutAssignment] = useState<AnyRecord | null>(null);
+  const [checkoutMode, setCheckoutMode] = useState<"saved" | "new">("new");
+  const [checkoutMethodId, setCheckoutMethodId] = useState("");
+  const [saveForLater, setSaveForLater] = useState(true);
+  const [testLastFour, setTestLastFour] = useState("");
   const source = mine.data as AnyRecord | undefined;
   const assignments = [
     ...listFrom(source?.playerAssignments, []).map((row) => ({
@@ -51,19 +57,25 @@ function MyFees() {
     })),
   ];
   const methods = listFrom(methodsQuery.data, ["methods", "mockMethods", "items"]);
+  const mockEnabled = (methodsQuery.data as AnyRecord | undefined)?.enabled !== false;
   const paymentMutation = useMutation({
-    mutationFn: async ({ assignment, outcome }: { assignment: AnyRecord; outcome: "success" | "failure" }) => {
+    mutationFn: async ({ assignment, outcome, methodId, method, saveMethod }: { assignment: AnyRecord; outcome: "success" | "failure"; methodId?: string; method?: AnyRecord; saveMethod?: boolean }) => {
       const response = await apiRequest("POST", "/api/payments/mock", {
         assignmentType: assignment.assignmentType,
         assignmentId: assignment.id,
-        methodId: methods[0]?.id,
+        methodId,
+        method,
+        saveMethod,
         outcome,
       });
       return response.json();
     },
     onSuccess: async () => {
+      setCheckoutAssignment(null);
       await queryClient.invalidateQueries({ queryKey: ["/api/fees/mine"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/payments/history"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/payments/refund-requests/mine"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/payments/mock-methods"] });
     },
   });
   const addMethodMutation = useMutation({
@@ -81,6 +93,29 @@ function MyFees() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/payments/mock-methods"] }),
   });
   const pendingTotal = assignments.filter((a) => !["paid", "cancelled", "canceled"].includes(a.status)).reduce((sum, a) => sum + Math.max(0, Number(a.amountDue || 0) - Number(a.amountPaid || 0)), 0);
+  const openCheckout = (assignment: AnyRecord) => {
+    setCheckoutAssignment(assignment);
+    setCheckoutMode(methods.length ? "saved" : "new");
+    setCheckoutMethodId(methods[0]?.id ? String(methods[0].id) : "");
+    setTestLastFour("");
+    setSaveForLater(true);
+    if (!newMethodLabel) setNewMethodLabel(methodType === "apple_pay" ? "Test Apple Pay" : methodType === "google_pay" ? "Test Google Pay" : "Test payment method");
+  };
+  const runTestPayment = (outcome: "success" | "failure") => {
+    if (!checkoutAssignment) return;
+    const method = checkoutMode === "new" ? {
+      type: methodType,
+      label: newMethodLabel.trim(),
+      ...(testLastFour ? { lastFour: testLastFour } : {}),
+    } : undefined;
+    paymentMutation.mutate({
+      assignment: checkoutAssignment,
+      outcome,
+      methodId: checkoutMode === "saved" ? checkoutMethodId : undefined,
+      method,
+      saveMethod: checkoutMode === "new" && saveForLater,
+    });
+  };
 
   return <div className="space-y-5">
     <div className="grid gap-3 sm:grid-cols-3">
@@ -94,13 +129,13 @@ function MyFees() {
         const due = Math.max(0, Number(assignment.amountDue || 0) - Number(assignment.amountPaid || 0));
         return <div key={assignment.id} className="flex flex-col gap-4 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{fee.name || assignment.feeName || assignment.name || "Club fee"}</h3><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{assignment.player?.name || assignment.payer?.name || assignment.playerName || ""}{assignment.dueDate ? ` · Due ${dueDateLabel(assignment.dueDate)}` : ""}</p><p className="mt-2 text-sm"><span className="font-semibold">{cash(assignment.amountPaid)}</span><span className="text-muted-foreground"> paid of {cash(assignment.amountDue)}</span></p></div>
-          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span><Button size="sm" disabled={paymentMutation.isPending || methods.length === 0} onClick={() => paymentMutation.mutate({ assignment, outcome: "success" })}>Test success</Button><Button size="sm" variant="outline" disabled={paymentMutation.isPending || methods.length === 0} onClick={() => paymentMutation.mutate({ assignment, outcome: "failure" })}>Test failure</Button></div>}
+          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span><Button size="sm" disabled={!mockEnabled || paymentMutation.isPending} onClick={() => openCheckout(assignment)}>Pay</Button></div>}
         </div>;
       })}
       {paymentMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">Test payment could not be recorded: {paymentMutation.error.message}</p>}
-       {methods.length === 0 && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Add a labelled mock method below to enable test payments. Do not enter real payment details.</p>}
+       {!mockEnabled ? <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Payments are not enabled in this environment. No real payment details are collected here.</p> : methods.length === 0 && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Add a labelled mock method below to enable test payments. Do not enter real payment details.</p>}
     </CardContent></Card>
-    <Card><CardHeader><CardTitle className="text-lg">Mock payment methods</CardTitle><CardDescription>Labels only. This development/test flow never stores card or bank details.</CardDescription></CardHeader><CardContent className="space-y-4">
+     {mockEnabled && <Card><CardHeader><CardTitle className="text-lg">Mock payment methods</CardTitle><CardDescription>Labels only. This development/test flow never stores card or bank details.</CardDescription></CardHeader><CardContent className="space-y-4">
       {methodsQuery.isLoading ? <div className="h-10 animate-pulse rounded bg-muted" /> : methodsQuery.isError ? <ErrorPanel retry={() => methodsQuery.refetch()} /> : methods.length === 0 ? <p className="text-sm text-muted-foreground">No test methods added yet.</p> : <div className="space-y-2">{methods.map((method) => <div key={method.id} className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2"><span className="text-sm font-medium">{method.label || method.name || "Mock method"}</span><Button size="sm" variant="ghost" disabled={removeMethodMutation.isPending} onClick={() => removeMethodMutation.mutate(method.id)}>Remove</Button></div>)}</div>}
       <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (newMethodLabel.trim()) addMethodMutation.mutate(); }}>
         <Label htmlFor="mock-method-label" className="sr-only">Test method label</Label>
@@ -111,7 +146,33 @@ function MyFees() {
         <Button type="submit" variant="outline" disabled={!newMethodLabel.trim() || addMethodMutation.isPending}><Plus className="mr-2 h-4 w-4" />Add test method</Button>
       </form>
       {addMethodMutation.isError && <p role="alert" className="text-sm text-destructive">{addMethodMutation.error.message}</p>}
-    </CardContent></Card>
+     </CardContent></Card>}
+     <Dialog open={Boolean(checkoutAssignment)} onOpenChange={(open) => { if (!open) setCheckoutAssignment(null); }}>
+       <DialogContent>
+         <DialogHeader>
+           <DialogTitle>Test payment checkout</DialogTitle>
+           <DialogDescription>Use test-only labels and optional last four digits. Never enter a real card number, bank account, or security code.</DialogDescription>
+         </DialogHeader>
+         {checkoutAssignment && <div className="space-y-4">
+           <div className="rounded-lg bg-muted/50 p-3 text-sm"><span className="font-semibold">{checkoutAssignment.fee?.name || checkoutAssignment.feeName || "Club fee"}</span><span className="ml-2 text-muted-foreground">Due {cash(Math.max(0, Number(checkoutAssignment.amountDue || 0) - Number(checkoutAssignment.amountPaid || 0)))}</span></div>
+           <div className="space-y-2"><Label htmlFor="checkout-mode">Payment method</Label><select id="checkout-mode" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={checkoutMode} onChange={(e) => setCheckoutMode(e.target.value as "saved" | "new")}>
+             {methods.length > 0 && <option value="saved">Use a saved test method</option>}
+             <option value="new">Add a test method</option>
+           </select></div>
+           {checkoutMode === "saved" ? <div className="space-y-2"><Label htmlFor="checkout-saved-method">Saved method</Label><select id="checkout-saved-method" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={checkoutMethodId} onChange={(e) => setCheckoutMethodId(e.target.value)}>{methods.map((method) => <option key={method.id} value={String(method.id)}>{method.label || method.type}</option>)}</select></div> : <>
+             <div className="space-y-2"><Label htmlFor="checkout-method-type">Test method type</Label><select id="checkout-method-type" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={methodType} onChange={(e) => setMethodType(e.target.value)}><option value="card">Card</option><option value="bank_debit">Bank debit</option><option value="apple_pay">Apple Pay simulation</option><option value="google_pay">Google Pay simulation</option></select></div>
+             <div className="space-y-2"><Label htmlFor="checkout-method-label">Test method label</Label><Input id="checkout-method-label" value={newMethodLabel} onChange={(e) => setNewMethodLabel(e.target.value)} maxLength={80} placeholder="Test card or wallet" /></div>
+             {(methodType === "card" || methodType === "bank_debit") && <div className="space-y-2"><Label htmlFor="checkout-last-four">Optional test last four digits</Label><Input id="checkout-last-four" value={testLastFour} onChange={(e) => setTestLastFour(e.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" maxLength={4} placeholder="1234" /></div>}
+             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={saveForLater} onChange={(e) => setSaveForLater(e.target.checked)} />Save this test method for later</label>
+           </>}
+           {paymentMutation.isError && <p role="alert" className="text-sm text-destructive">{paymentMutation.error.message}</p>}
+         </div>}
+         <DialogFooter className="gap-2 sm:gap-2">
+           <Button variant="outline" disabled={paymentMutation.isPending || (checkoutMode === "saved" && !checkoutMethodId) || (checkoutMode === "new" && !newMethodLabel.trim())} onClick={() => runTestPayment("failure")}>Test failure</Button>
+           <Button disabled={paymentMutation.isPending || (checkoutMode === "saved" && !checkoutMethodId) || (checkoutMode === "new" && !newMethodLabel.trim())} onClick={() => runTestPayment("success")}>{paymentMutation.isPending ? "Processing…" : "Test success"}</Button>
+         </DialogFooter>
+       </DialogContent>
+     </Dialog>
   </div>;
 }
 
@@ -170,6 +231,16 @@ function ManagerFees({ clubId }: { clubId: string }) {
     mutationFn: async (assignment: AnyRecord) => apiRequest("POST", `/api/club-manager/fees/${clubId}/assignments/${assignment.id}/cancel`, { kind: assignment.kind }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [`/api/club-manager/fees/${clubId}/overview`] }),
   });
+  const deactivate = useMutation({
+    mutationFn: async (planId: string) => {
+      const response = await apiRequest("POST", `/api/club-manager/fees/${clubId}/plans/${planId}/deactivate`);
+      return response.json();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: [`/api/club-manager/fees/${clubId}/plans`] });
+      await queryClient.invalidateQueries({ queryKey: [`/api/club-manager/fees/${clubId}/overview`] });
+    },
+  });
   const reviewRefund = useMutation({
     mutationFn: async ({ id, decision }: { id: string | number; decision: "issue" | "reject" }) => {
       const response = await apiRequest("POST", `/api/club-manager/refunds/${id}/review`, { decision });
@@ -191,7 +262,8 @@ function ManagerFees({ clubId }: { clubId: string }) {
         <Button className="w-full" type="submit" disabled={createPlan.isPending || !dueDates.trim() || (targetType === "teams" && targetIds.length === 0)}><Plus className="mr-2 h-4 w-4" />{createPlan.isPending ? "Saving schedule…" : "Create schedule"}</Button>
       </form></CardContent></Card>
       <Card><CardHeader><CardTitle className="text-lg">Active schedules</CardTitle><CardDescription>Fee plans for the selected club.</CardDescription></CardHeader><CardContent className="space-y-3">
-        {plansQuery.isLoading ? <LoadingRows /> : plansQuery.isError ? <ErrorPanel retry={() => plansQuery.refetch()} /> : plans.length === 0 ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">No schedules created yet. Add the first one using the form.</div> : plans.map((plan) => <div key={plan.id} className="rounded-xl border border-border p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold">{plan.name}</h3><p className="text-sm text-muted-foreground">{plan.description || `${plan.frequency} · ${plan.audience}`}</p></div><p className="text-lg font-bold">{cash(plan.amount)}</p></div><div className="mt-3 flex flex-wrap gap-2"><Badge variant="secondary" className="capitalize">{plan.audience}</Badge><Badge variant="outline">{plan.frequency}</Badge><Badge variant={plan.active === false ? "destructive" : "secondary"}>{plan.active === false ? "Inactive" : "Active"}</Badge></div></div>)}
+         {plansQuery.isLoading ? <LoadingRows /> : plansQuery.isError ? <ErrorPanel retry={() => plansQuery.refetch()} /> : plans.length === 0 ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">No schedules created yet. Add the first one using the form.</div> : plans.map((plan) => <div key={plan.id} className="rounded-xl border border-border p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold">{plan.name}</h3><p className="text-sm text-muted-foreground">{plan.description || `${plan.frequency} · ${plan.audience}`}</p></div><div className="flex items-center gap-3"><p className="text-lg font-bold">{cash(plan.amount)}</p>{plan.active !== false && <Button size="sm" variant="outline" disabled={deactivate.isPending} onClick={() => { if (window.confirm("Deactivate this schedule and cancel its unpaid assignments? Paid or partially paid fees will not change.")) deactivate.mutate(plan.id); }}>Deactivate</Button>}</div></div><div className="mt-3 flex flex-wrap gap-2"><Badge variant="secondary" className="capitalize">{plan.audience}</Badge><Badge variant="outline">{plan.frequency}</Badge><Badge variant={plan.active === false ? "destructive" : "secondary"}>{plan.active === false ? "Inactive" : "Active"}</Badge></div></div>)}
+         {deactivate.isError && <p role="alert" className="text-sm text-destructive">{deactivate.error.message}</p>}
       </CardContent></Card>
     </div>
     <Card><CardHeader><CardTitle className="text-lg">Individual fee status</CardTitle><CardDescription>Review balances and cancel an unpaid assignment when needed.</CardDescription></CardHeader><CardContent className="space-y-3">

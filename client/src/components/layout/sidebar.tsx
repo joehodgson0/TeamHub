@@ -26,7 +26,7 @@ const navigationItems = [
 
 export default function Sidebar() {
   const [location, setLocation] = useLocation();
-  const { hasRole } = useAuth();
+  const { user, hasRole, switchActiveClub } = useAuth();
 
   const isActive = (path: string) => {
     if (path === "/dashboard") {
@@ -38,6 +38,25 @@ export default function Sidebar() {
   return (
     <aside className="w-64 bg-card border-r border-border min-h-[calc(100vh-4rem)]" data-testid="sidebar">
       <nav className="p-4 space-y-2">
+        {(user?.clubMemberships?.length || 0) > 1 && (
+          <div className="mb-4 space-y-2 border-b border-border pb-4">
+            <label htmlFor="active-club" className="px-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Active club</label>
+            <select
+              id="active-club"
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={user?.activeClubId || user?.clubId || ""}
+              onChange={(event) => {
+                switchActiveClub(event.target.value).catch(() => {
+                  window.alert("Could not switch clubs. Please try again.");
+                });
+              }}
+            >
+              {user?.clubMemberships?.map((membership) => (
+                <option key={membership.clubId} value={membership.clubId}>{membership.clubName}</option>
+              ))}
+            </select>
+          </div>
+        )}
         {navigationItems
           .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager")))
           .map((item) => {

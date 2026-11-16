@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import {
   clubMemberships,
   feeAssignments,
@@ -32,9 +32,12 @@ function validateDueDates(plan: CreateFeePlan): string[] {
     for (let index = 1; index < dates.length; index += 1) {
       const previous = new Date(`${dates[index - 1]}T00:00:00.000Z`);
       const current = new Date(`${dates[index]}T00:00:00.000Z`);
-      if (current.getUTCDate() !== previous.getUTCDate() ||
-          current.getUTCMonth() !== (previous.getUTCMonth() + 1) % 12 ||
-          current.getUTCFullYear() !== previous.getUTCFullYear() + (previous.getUTCMonth() === 11 ? 1 : 0)) {
+      const nextMonth = previous.getUTCMonth() === 11 ? 0 : previous.getUTCMonth() + 1;
+      const nextYear = previous.getUTCFullYear() + (previous.getUTCMonth() === 11 ? 1 : 0);
+      const expectedDay = Math.min(previous.getUTCDate(), new Date(Date.UTC(nextYear, nextMonth + 1, 0)).getUTCDate());
+      if (current.getUTCDate() !== expectedDay ||
+          current.getUTCMonth() !== nextMonth ||
+          current.getUTCFullYear() !== nextYear) {
         throw new Error("MONTHLY_DATES_MUST_USE_THE_SAME_DAY");
       }
     }
@@ -156,6 +159,46 @@ export async function getClubFeePlans(clubId: string) {
   return db.select().from(feePlans).where(eq(feePlans.clubId, clubId));
 }
 
+export async function deactivateClubFeePlan(clubId: string, planId: string) {
+  return db.transaction(async (tx) => {
+    const [plan] = await tx.select().from(feePlans).where(and(
+      eq(feePlans.id, planId),
+      eq(feePlans.clubId, clubId),
+    ));
+    if (!plan) throw new Error("FEE_PLAN_NOT_FOUND");
+    if (!plan.active) return { plan, cancelledAssignments: 0 };
+
+    const [updatedPlan] = await tx.update(feePlans)
+      .set({ active: false, updatedAt: new Date() })
+      .where(and(eq(feePlans.id, planId), eq(feePlans.clubId, clubId)))
+      .returning();
+    const feeRows = await tx.select({ id: fees.id }).from(fees).where(and(
+      eq(fees.clubId, clubId),
+      eq(fees.feePlanId, planId),
+    ));
+    const feeIds = feeRows.map((fee) => fee.id);
+    if (feeIds.length === 0) return { plan: updatedPlan, cancelledAssignments: 0 };
+
+    const playersCancelled = await tx.update(feeAssignments)
+      .set({ status: "cancelled" })
+      .where(and(
+        inArray(feeAssignments.feeId, feeIds),
+        eq(feeAssignments.amountPaid, 0),
+        notInArray(feeAssignments.status, ["paid", "cancelled"]),
+      ))
+      .returning({ id: feeAssignments.id });
+    const membersCancelled = await tx.update(memberFeeAssignments)
+      .set({ status: "cancelled" })
+      .where(and(
+        inArray(memberFeeAssignments.feeId, feeIds),
+        eq(memberFeeAssignments.amountPaid, 0),
+        notInArray(memberFeeAssignments.status, ["paid", "cancelled"]),
+      ))
+      .returning({ id: memberFeeAssignments.id });
+    return { plan: updatedPlan, cancelledAssignments: playersCancelled.length + membersCancelled.length };
+  });
+}
+
 export async function getClubFeeOverview(clubId: string) {
   const feesForClub = await db.select().from(fees).where(eq(fees.clubId, clubId));
   const feeIds = feesForClub.map((fee) => fee.id);
@@ -187,7 +230,8 @@ export async function getClubFeeOverview(clubId: string) {
   return { fees: feesForClub, playerAssignments: playerRows, memberAssignments: memberRows };
 }
 
-export async function getMyFeeAssignments(userId: string) {
+export async function getMyFeeAssignments(userId: string, activeClubId?: string | null) {
+  if (activeClubId === null) return { playerAssignments: [], memberAssignments: [] };
   const [primaryPlayers, guardianLinks, memberAssignments] = await Promise.all([
     db.select({ id: players.id }).from(players).where(eq(players.parentId, userId)),
     db.select({ playerId: playerGuardians.playerId }).from(playerGuardians).where(eq(playerGuardians.userId, userId)),
@@ -197,7 +241,10 @@ export async function getMyFeeAssignments(userId: string) {
     })
       .from(memberFeeAssignments)
       .innerJoin(fees, eq(fees.id, memberFeeAssignments.feeId))
-      .where(eq(memberFeeAssignments.userId, userId)),
+      .where(and(
+        eq(memberFeeAssignments.userId, userId),
+        ...(activeClubId ? [eq(memberFeeAssignments.clubId, activeClubId)] : []),
+      )),
   ]);
   const playerIds = [...new Set([...primaryPlayers.map((row) => row.id), ...guardianLinks.map((row) => row.playerId)])];
   let playerAssignments: Array<{ assignment: typeof feeAssignments.$inferSelect; fee: typeof fees.$inferSelect; player: typeof players.$inferSelect }> = [];
@@ -210,7 +257,10 @@ export async function getMyFeeAssignments(userId: string) {
       .from(feeAssignments)
       .innerJoin(fees, eq(fees.id, feeAssignments.feeId))
       .innerJoin(players, eq(players.id, feeAssignments.playerId))
-      .where(inArray(feeAssignments.playerId, playerIds));
+      .where(and(
+        inArray(feeAssignments.playerId, playerIds),
+        ...(activeClubId ? [eq(fees.clubId, activeClubId)] : []),
+      ));
   }
   return { playerAssignments, memberAssignments };
 }
@@ -218,6 +268,7 @@ export async function getMyFeeAssignments(userId: string) {
 export async function cancelClubFeeAssignment(assignmentId: string, kind: "player" | "member", expectedClubId: string) {
   return db.transaction(async (tx) => {
     if (kind === "player") {
+      await tx.execute(sql`select id from fee_assignments where id = ${assignmentId} for update`);
       const [assignment] = await tx.select().from(feeAssignments).where(eq(feeAssignments.id, assignmentId));
       if (!assignment) throw new Error("ASSIGNMENT_NOT_FOUND");
       if (assignment.amountPaid > 0 || assignment.status === "paid") throw new Error("PAID_ASSIGNMENT_CANNOT_BE_CANCELLED");
@@ -229,6 +280,7 @@ export async function cancelClubFeeAssignment(assignmentId: string, kind: "playe
         .returning();
       return { assignment: updated, clubId: fee?.clubId };
     }
+    await tx.execute(sql`select id from member_fee_assignments where id = ${assignmentId} for update`);
     const [assignment] = await tx.select().from(memberFeeAssignments).where(eq(memberFeeAssignments.id, assignmentId));
     if (!assignment) throw new Error("ASSIGNMENT_NOT_FOUND");
     if (assignment.clubId !== expectedClubId) throw new Error("CLUB_ACCESS_DENIED");
