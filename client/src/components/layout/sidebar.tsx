@@ -10,14 +10,16 @@ import {
   Settings,
   PoundSterling,
   Receipt,
+  ShieldCheck,
 } from "lucide-react";
 
 const navigationItems = [
   { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["coach", "parent"] },
   { path: "/club", label: "Club Admin", icon: Building, roles: ["admin"] },
   { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent"] },
-  { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin"] },
-  { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin"] },
+  { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin", "clubManager"] },
+  { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin", "clubManager"] },
+  { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/posts", label: "Posts", icon: Megaphone, roles: ["coach", "parent"] },
   { path: "/settings", label: "Settings", icon: Settings, roles: ["coach", "parent"] },
 ];
@@ -37,7 +39,7 @@ export default function Sidebar() {
     <aside className="w-64 bg-card border-r border-border min-h-[calc(100vh-4rem)]" data-testid="sidebar">
       <nav className="p-4 space-y-2">
         {navigationItems
-          .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin")))
+          .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager")))
           .map((item) => {
           const Icon = item.icon;
           return (

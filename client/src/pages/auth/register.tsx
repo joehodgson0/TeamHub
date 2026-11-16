@@ -198,6 +198,13 @@ export default function Register() {
                 </Button>
               </Link>
             </div>
+
+            <p className="text-center text-sm text-muted-foreground">
+              Managing a club?{" "}
+              <Link href="/club-manager/apply" className="font-semibold text-primary underline-offset-4 hover:underline">
+                Apply for club manager access
+              </Link>
+            </p>
             
             <div className="text-center">
               <Link href="/">

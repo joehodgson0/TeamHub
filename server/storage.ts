@@ -1,4 +1,4 @@
-import { users, clubs, teams, players, playerGuardians, events, posts, matchResults, fees, feeAssignments, payments, feeSchedules, feeEnrollments, type User, type UpsertUser, type Club, type Team, type Player, type Event, type Post, type MatchResult, type InsertClub, type InsertTeam, type InsertPlayer, type InsertEvent, type InsertPost, type InsertMatchResult, type Fee, type InsertFee, type FeeAssignment, type InsertFeeAssignment, type Payment, type InsertPayment, type FeeSchedule, type InsertFeeSchedule, type FeeEnrollment, type InsertFeeEnrollment } from "@shared/schema";
+import { users, clubs, clubMemberships, teams, players, playerGuardians, events, posts, matchResults, fees, feeAssignments, payments, feeSchedules, feeEnrollments, type User, type UpsertUser, type Club, type Team, type Player, type Event, type Post, type MatchResult, type InsertClub, type InsertTeam, type InsertPlayer, type InsertEvent, type InsertPost, type InsertMatchResult, type Fee, type InsertFee, type FeeAssignment, type InsertFeeAssignment, type Payment, type InsertPayment, type FeeSchedule, type InsertFeeSchedule, type FeeEnrollment, type InsertFeeEnrollment, type ClubRole, type ClubMembership } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, gt, inArray, or, isNull, lt, lte, sql } from "drizzle-orm";
 import { dependentDateKey, isSameDependentIdentity, normalizeDependentName } from "./services/dependentIdentity";
@@ -12,6 +12,8 @@ export interface IStorage {
   getUsers(): Promise<User[]>;
   updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
   deleteUser(id: string): Promise<boolean>;
+  getClubMembershipsForUser(userId: string): Promise<Array<ClubMembership & { clubName: string }>>;
+  upsertClubMembership(userId: string, clubId: string, roles: ClubRole[]): Promise<ClubMembership>;
 
   // Club methods
   getClub(id: string): Promise<Club | undefined>;
@@ -143,25 +145,71 @@ export class DatabaseStorage implements IStorage {
   }
   async getUser(id: string): Promise<User | undefined> {
     const [user] = await db.select().from(users).where(eq(users.id, id));
-    return user ? {
-      ...user,
-      email: user.email || undefined,
-      firstName: user.firstName || undefined,
-      lastName: user.lastName || undefined,
-      profileImageUrl: user.profileImageUrl || undefined
-    } : undefined;
+    return user ? this.normalizeUserContext(user) : undefined;
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
     const [user] = await db.select().from(users)
       .where(sql`lower(${users.email}) = ${email.trim().toLowerCase()}`);
-    return user ? {
-      ...user,
-      email: user.email || undefined,
-      firstName: user.firstName || undefined,
-      lastName: user.lastName || undefined,
-      profileImageUrl: user.profileImageUrl || undefined
-    } : undefined;
+    return user ? this.normalizeUserContext(user) : undefined;
+  }
+
+  private async normalizeUserContext(user: any): Promise<User> {
+    const activeClubId = user.activeClubId || user.clubId || undefined;
+    let roles: string[] = [...(user.roles || [])];
+    let teamIds: string[] = user.teamIds || [];
+    let memberships: Array<{ clubId: string; clubName: string; roles: ClubRole[] }> = [];
+    if (activeClubId) {
+      const [membership] = await db.select().from(clubMemberships).where(and(
+        eq(clubMemberships.userId, user.id),
+        eq(clubMemberships.clubId, activeClubId),
+      ));
+      if (membership) {
+        roles = [...membership.roles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
+        if (membership.roles.includes("clubManager")) {
+          // A club manager receives coach-level tools only inside the selected club.
+          roles = [...new Set([...roles, "coach"])];
+          teamIds = (await db.select({ id: teams.id }).from(teams).where(eq(teams.clubId, activeClubId)))
+            .map((team) => team.id);
+        }
+      }
+      memberships = (await this.getClubMembershipsForUser(user.id)).map(({ clubId, clubName, roles: memberRoles }) => ({
+        clubId,
+        clubName,
+        roles: memberRoles,
+      }));
+    } else if (user.roles?.includes("admin")) {
+      roles = ["admin"];
+    }
+    return {
+      ...this.normalizeUser(user),
+      clubId: activeClubId,
+      activeClubId,
+      roles: roles as User["roles"],
+      teamIds,
+      clubMemberships: memberships,
+    };
+  }
+
+  async getClubMembershipsForUser(userId: string): Promise<Array<ClubMembership & { clubName: string }>> {
+    const rows = await db
+      .select({ membership: clubMemberships, clubName: clubs.name })
+      .from(clubMemberships)
+      .innerJoin(clubs, eq(clubs.id, clubMemberships.clubId))
+      .where(eq(clubMemberships.userId, userId));
+    return rows.map(({ membership, clubName }) => ({ ...membership, clubName }));
+  }
+
+  async upsertClubMembership(userId: string, clubId: string, roles: ClubRole[]): Promise<ClubMembership> {
+    const [membership] = await db
+      .insert(clubMemberships)
+      .values({ userId, clubId, roles, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: [clubMemberships.userId, clubMemberships.clubId],
+        set: { roles, updatedAt: new Date() },
+      })
+      .returning();
+    return membership;
   }
 
   async getUsers(): Promise<User[]> {
@@ -190,7 +238,7 @@ export class DatabaseStorage implements IStorage {
         },
       })
       .returning();
-    return this.normalizeUser(user);
+    return (await this.getUser(user.id)) || this.normalizeUser(user);
   }
 
   async updateUser(id: string, updates: Partial<User>): Promise<User | undefined> {
@@ -199,13 +247,7 @@ export class DatabaseStorage implements IStorage {
       .set(updates)
       .where(eq(users.id, id))
       .returning();
-    return user ? {
-      ...user,
-      email: user.email || undefined,
-      firstName: user.firstName || undefined,
-      lastName: user.lastName || undefined,
-      profileImageUrl: user.profileImageUrl || undefined
-    } : undefined;
+    return user ? this.normalizeUserContext(user) : undefined;
   }
 
   // Club methods

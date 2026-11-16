@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { z } from "zod";
 import { storage } from "./storage";
-import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, createFeeEnrollmentSchema } from "@shared/schema";
+import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, createFeeEnrollmentSchema, roleSelectionSchema, createFeePlanSchema, mockPaymentMethodTypeEnum, updateClubCommissionSchema } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import bcrypt from "bcryptjs";
 import { getPaymentProvider, isPaymentProviderConfigured, getPaymentProviderType } from "./payments";
@@ -15,6 +15,9 @@ import { acceptTeamInvitation, getTeamInvitation, sendTeamInvitation } from "./s
 import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
 import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
+import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
+import { cancelClubFeeAssignment, createClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
+import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -59,6 +62,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
+
+  const canManageClub = async (userId: string, clubId: string): Promise<boolean> => {
+    const user = await storage.getUser(userId);
+    if (!user) return false;
+    if (user.roles?.includes("admin")) return true;
+    return user.clubId === clubId && user.roles?.includes("clubManager") === true;
+  };
 
   const createDependentRequestSchema = z.object({
     name: z.string().trim().min(2).max(200),
@@ -136,6 +146,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
       playerIds: [...new Set([...(team.playerIds || []), player.id])],
     });
     return { status: 200, player, team } as const;
+  };
+
+  const updateClubRoleSelection = async (userId: string, rawRoles: unknown) => {
+    const parsed = roleSelectionSchema.safeParse({ roles: rawRoles });
+    if (!parsed.success) return { error: "Choose coach, parent, or both" } as const;
+    const user = await storage.getUser(userId);
+    if (!user) return { error: "User not found" } as const;
+    const existingMembership = user.clubMemberships?.find((membership) => membership.clubId === user.activeClubId);
+    const roles = [
+      ...parsed.data.roles,
+      ...(existingMembership?.roles.includes("clubManager") ? ["clubManager" as const] : []),
+    ];
+    if (user.activeClubId) {
+      await storage.upsertClubMembership(userId, user.activeClubId, roles);
+    } else {
+      await storage.updateUser(userId, {
+        roles: [...parsed.data.roles, ...(user.roles.includes("admin") ? ["admin" as const] : [])],
+      });
+    }
+    return { user: await storage.getUser(userId) } as const;
+  };
+
+  const associateUserWithClub = async (userId: string, clubCode: string) => {
+    const club = await storage.getClubByCode(clubCode.trim().toUpperCase());
+    if (!club) return { error: "No club found with that code", status: 404 } as const;
+    const user = await storage.getUser(userId);
+    if (!user) return { error: "User not found", status: 404 } as const;
+    const existingMembership = user.clubMemberships?.find((membership) => membership.clubId === club.id);
+    const firstClubAssociation = !user.activeClubId && !user.clubMemberships?.length;
+    const roles = existingMembership?.roles || (firstClubAssociation
+      ? user.roles.filter((role): role is "coach" | "parent" => role === "coach" || role === "parent")
+      : []);
+    await storage.upsertClubMembership(userId, club.id, roles);
+    const updates: Partial<User> = { activeClubId: club.id };
+    if (!user.clubId) updates.clubId = club.id;
+    await storage.updateUser(userId, updates);
+    return { user: await storage.getUser(userId), clubName: club.name } as const;
   };
 
   // Traditional username/password auth routes
@@ -382,6 +429,153 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Authentication is now handled by Replit Auth (/api/login, /api/logout, /api/callback)
 
+  app.get("/api/public/clubs", async (req, res) => {
+    try {
+      const search = String(req.query.search || "").trim().toLowerCase();
+      if (search.length < 2) return res.json({ clubs: [] });
+      const clubs = await storage.getClubs();
+      res.json({
+        clubs: clubs
+          .filter((club) => club.name.toLowerCase().includes(search))
+          .slice(0, 20)
+          .map(({ id, name }) => ({ id, name })),
+      });
+    } catch (error) {
+      console.error("Public club search error:", error);
+      res.status(500).json({ success: false, error: "Could not search clubs" });
+    }
+  });
+
+  app.post("/api/club-manager/applications", async (req: any, res) => {
+    const parsed = z.object({
+      applicantName: z.string().trim().min(2).max(120),
+      email: z.string().email().max(320).optional(),
+      password: z.string().min(10).max(128).optional(),
+      requestedClubName: z.string().trim().min(2).max(120),
+      requestedClubId: z.string().optional(),
+      requestNewClub: z.boolean(),
+    }).refine((data) => data.requestNewClub ? !data.requestedClubId : Boolean(data.requestedClubId), {
+      message: "Choose an existing club or request a new club",
+      path: ["requestedClubId"],
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Check the application details and try again" });
+
+    try {
+      let userId = getUserIdFromSession(req);
+      let user = userId ? await storage.getUser(userId) : undefined;
+      if (!user) {
+        const { email, password, applicantName } = parsed.data;
+        if (!email || !password) {
+          return res.status(401).json({ success: false, error: "Sign in or provide account details to apply" });
+        }
+        if (await storage.getUserByEmail(email)) {
+          return res.status(409).json({ success: false, error: "An account already uses this email. Sign in to apply with it." });
+        }
+        const [firstName, ...lastNameParts] = applicantName.split(/\s+/);
+        const created = await storage.upsertUser({
+          id: `user_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+          email: email.trim().toLowerCase(),
+          password: await bcrypt.hash(password, 10),
+          firstName,
+          lastName: lastNameParts.join(" ") || null,
+          roles: [],
+          teamIds: [],
+        });
+        userId = created.id;
+        user = created;
+        req.session.userId = created.id;
+        await sendWelcomeEmailOnce(created.id).catch((error) => {
+          console.error("[welcome-email] Manager application account created but email processing failed:", error);
+        });
+      }
+      if (!userId || !user) return res.status(401).json({ success: false, error: "Sign in to apply" });
+
+      if (!parsed.data.requestNewClub) {
+        const club = await storage.getClub(parsed.data.requestedClubId!);
+        if (!club) return res.status(400).json({ success: false, error: "The selected club no longer exists" });
+      }
+      const result = await createClubManagerApplication({
+        userId,
+        applicantName: parsed.data.applicantName,
+        requestedClubName: parsed.data.requestedClubName,
+        requestedClubId: parsed.data.requestedClubId || null,
+        requestNewClub: parsed.data.requestNewClub,
+      });
+      if (result.alreadyPending) {
+        return res.status(409).json({ success: false, error: "You already have a pending ClubManager application", application: result.application });
+      }
+      res.status(201).json({ success: true, application: result.application, user: await storage.getUser(userId) });
+    } catch (error) {
+      console.error("Create ClubManager application error:", error);
+      res.status(500).json({ success: false, error: "Could not submit the ClubManager application" });
+    }
+  });
+
+  app.get("/api/club-manager/applications/mine", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    try {
+      const applications = await getMyClubManagerApplications(userId);
+      res.json({ applications });
+    } catch (error) {
+      console.error("Get own ClubManager applications error:", error);
+      res.status(500).json({ success: false, error: "Could not load application status" });
+    }
+  });
+
+  app.get("/api/admin/club-manager/applications", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!user?.roles?.includes("admin")) return res.status(403).json({ success: false, error: "Admin access required" });
+    try {
+      res.json({ applications: await getPendingClubManagerApplications() });
+    } catch (error) {
+      console.error("Get ClubManager applications error:", error);
+      res.status(500).json({ success: false, error: "Could not load applications" });
+    }
+  });
+
+  app.post("/api/admin/club-manager/applications/:id/review", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!user?.roles?.includes("admin")) return res.status(403).json({ success: false, error: "Admin access required" });
+    const parsed = z.object({
+      decision: z.enum(["approve", "reject"]),
+      targetClubId: z.string().optional(),
+      decisionNote: z.string().trim().max(500).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid review decision" });
+    try {
+      const result = await reviewClubManagerApplication({
+        applicationId: req.params.id,
+        reviewerId: userId,
+        ...parsed.data,
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "APPLICATION_NOT_FOUND" ? 404 : code === "APPLICATION_ALREADY_REVIEWED" ? 409 : 400;
+      res.status(status).json({ success: false, error: code || "Could not review application" });
+    }
+  });
+
+  app.post("/api/auth/active-club", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = z.object({ clubId: z.string().min(1) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Choose a club" });
+    const user = await storage.getUser(userId);
+    const club = await storage.getClub(parsed.data.clubId);
+    if (!user || !club) return res.status(404).json({ success: false, error: "Club not found" });
+    const isAdmin = user.roles?.includes("admin") === true;
+    const hasMembership = user.clubMemberships?.some((membership) => membership.clubId === club.id);
+    if (!isAdmin && !hasMembership) return res.status(403).json({ success: false, error: "You do not belong to this club" });
+    const updated = await storage.updateUser(userId, { activeClubId: club.id });
+    res.json({ success: true, user: updated });
+  });
+
   // Session-based role update for username/password users
   app.post("/api/auth/update-roles-session", async (req: any, res) => {
     try {
@@ -390,19 +584,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const userId = req.session.userId;
-      const { roles } = req.body;
-      
-      if (!userId || !Array.isArray(roles)) {
-        return res.status(400).json({ success: false, error: "Invalid request data" });
-      }
-
-      const updatedUser = await storage.updateUser(userId, { roles });
-      
-      if (!updatedUser) {
-        return res.status(404).json({ success: false, error: "User not found" });
-      }
-
-      res.json({ success: true, user: updatedUser });
+      const result = await updateClubRoleSelection(userId, req.body?.roles);
+      if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
+      res.json({ success: true, user: result.user });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -413,19 +597,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/auth/update-roles", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub; // Get from authenticated user instead of body
-      const { roles } = req.body;
-      
-      if (!userId || !Array.isArray(roles)) {
+      if (!userId) {
         return res.status(400).json({ success: false, error: "Invalid request data" });
       }
-
-      const updatedUser = await storage.updateUser(userId, { roles });
-      
-      if (!updatedUser) {
-        return res.status(404).json({ success: false, error: "User not found" });
-      }
-
-      res.json({ success: true, user: updatedUser });
+      const result = await updateClubRoleSelection(userId, req.body?.roles);
+      if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
+      res.json({ success: true, user: result.user });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -446,18 +623,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ success: false, error: "Invalid request data" });
       }
 
-      const club = await storage.getClubByCode(clubCode);
-      if (!club) {
-        return res.status(404).json({ success: false, error: "No club found with that code" });
-      }
-
-      const updatedUser = await storage.updateUser(userId, { clubId: club.id });
-      
-      if (!updatedUser) {
-        return res.status(404).json({ success: false, error: "User not found" });
-      }
-
-      res.json({ success: true, user: updatedUser, clubName: club.name });
+      const result = await associateUserWithClub(userId, clubCode);
+      if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
+      res.json({ success: true, user: result.user, clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -474,22 +642,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ success: false, error: "Invalid request data" });
       }
 
-      if (!clubCode.startsWith("1")) {
-        return res.status(404).json({ success: false, error: "No club found with that code" });
-      }
-
-      const club = await storage.getClubByCode(clubCode);
-      if (!club) {
-        return res.status(404).json({ success: false, error: "No club found with that code" });
-      }
-
-      const updatedUser = await storage.updateUser(userId, { clubId: club.id });
-      
-      if (!updatedUser) {
-        return res.status(404).json({ success: false, error: "User not found" });
-      }
-
-      res.json({ success: true, user: updatedUser, clubName: club.name });
+      const result = await associateUserWithClub(userId, clubCode);
+      if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
+      res.json({ success: true, user: result.user, clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -553,6 +708,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Create club error:", error);
       res.status(500).json({ success: false, error: "Failed to create club" });
+    }
+  });
+
+  app.patch("/api/clubs/:id/platform-commission", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!user?.roles?.includes("admin")) return res.status(403).json({ success: false, error: "Admin access required" });
+    const parsed = updateClubCommissionSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Commission must be between 0% and 100%" });
+    try {
+      const club = await updateClubPlatformCommission(req.params.id, parsed.data.platformFeeBps);
+      if (!club) return res.status(404).json({ success: false, error: "Club not found" });
+      res.json({ success: true, club });
+    } catch (error) {
+      console.error("Update platform commission error:", error);
+      res.status(500).json({ success: false, error: "Could not update the platform commission" });
     }
   });
 
@@ -2683,13 +2855,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // POST /api/payments/mock-pay - Mocked card payment (no real payment gateway call yet).
-  // Records a successful payment immediately so the full fee/enrollment flow can be tested end-to-end.
+  // Legacy compatibility endpoint. Simulated payments are never enabled in production.
   app.post("/api/payments/mock-pay", async (req: any, res) => {
     try {
       const userId = getUserIdFromSession(req);
       if (!userId) {
         return res.status(401).json({ success: false, error: "Unauthorized" });
+      }
+      if (process.env.NODE_ENV === "production") {
+        return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
       }
 
       const { feeAssignmentId } = req.body;
@@ -2715,30 +2889,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ success: false, error: "No amount due" });
       }
 
-      const paymentId = `pay_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-      const payment = await storage.createPayment({
-        id: paymentId,
+      const fee = await storage.getFee(assignment.feeId);
+      const payer = await storage.getUser(userId);
+      if (!fee || !payer?.activeClubId || payer.activeClubId !== fee.clubId || !payer.roles.includes("parent")) {
+        return res.status(403).json({ success: false, error: "You cannot pay this fee" });
+      }
+      const result = await processMockPayment({
+        userId,
+        activeClubId: payer.activeClubId,
+        outcome: "success",
         feeAssignmentId: assignment.id,
-        amount: amountToPay,
-        provider: "manual",
-        providerSessionId: `mock_${paymentId}`,
-        providerPaymentId: `mock_${paymentId}`,
-        status: "succeeded",
-        paidByUserId: userId,
-        receiptUrl: null,
+        newMethod: { type: "card", label: "Test card" },
+        saveMethod: false,
       });
-
-      const newAmountPaid = assignment.amountPaid + amountToPay;
-      const updatedAssignment = await storage.updateFeeAssignment(assignment.id, {
-        amountPaid: newAmountPaid,
-        status: newAmountPaid >= assignment.amountDue ? "paid" : "partial",
-        paidAt: newAmountPaid >= assignment.amountDue ? new Date() : null,
-      });
-
-      res.json({ success: true, payment, assignment: updatedAssignment });
+      res.json({ success: true, ...result });
     } catch (error) {
       console.error("Mock payment error:", error);
-      res.status(500).json({ success: false, error: "Failed to process payment" });
+      const code = error instanceof Error ? error.message : "";
+      res.status(code === "NOT_ASSIGNMENT_OWNER" ? 403 : 400).json({ success: false, error: code || "Failed to process payment" });
     }
   });
 
@@ -2937,6 +3105,263 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Get payment history error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch payment history" });
+    }
+  });
+
+  app.get("/api/fees/mine", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId || !user) return res.status(401).json({ success: false, error: "Unauthorized" });
+    try {
+      const assignments = await getMyFeeAssignments(userId);
+      res.json({ success: true, ...assignments });
+    } catch (error) {
+      console.error("Get personal fee schedule error:", error);
+      res.status(500).json({ success: false, error: "Could not load your fee schedule" });
+    }
+  });
+
+  app.get("/api/club-manager/fees/:clubId/plans", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    try {
+      res.json({ success: true, plans: await getClubFeePlans(req.params.clubId) });
+    } catch (error) {
+      console.error("Get club fee plans error:", error);
+      res.status(500).json({ success: false, error: "Could not load fee plans" });
+    }
+  });
+
+  app.post("/api/club-manager/fees/:clubId/plans", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    const parsed = createFeePlanSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Check the fee name, amount, dates, and recipients" });
+    try {
+      const plan = await createClubFeePlan({
+        clubId: req.params.clubId,
+        createdBy: userId,
+        plan: parsed.data,
+      });
+      res.status(201).json({ success: true, plan });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "NO_FEE_RECIPIENTS" ? 400 : code.startsWith("TARGET_") ? 400 : 400;
+      res.status(status).json({ success: false, error: code || "Could not create fee plan" });
+    }
+  });
+
+  app.get("/api/club-manager/fees/:clubId/overview", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    try {
+      res.json({ success: true, ...(await getClubFeeOverview(req.params.clubId)) });
+    } catch (error) {
+      console.error("Get club fee overview error:", error);
+      res.status(500).json({ success: false, error: "Could not load club fee overview" });
+    }
+  });
+
+  app.post("/api/club-manager/fees/:clubId/assignments/:assignmentId/cancel", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    const parsed = z.object({ kind: z.enum(["player", "member"]) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Choose the fee recipient type" });
+    try {
+      const result = await cancelClubFeeAssignment(req.params.assignmentId, parsed.data.kind, req.params.clubId);
+      res.json({ success: true, ...result });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "ASSIGNMENT_NOT_FOUND" ? 404 : code === "CLUB_ACCESS_DENIED" ? 403 : 400;
+      res.status(status).json({ success: false, error: code || "Could not cancel fee" });
+    }
+  });
+
+  app.get("/api/payments/mock-methods", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    try {
+      res.json({ success: true, methods: await getMockPaymentMethods(userId) });
+    } catch (error) {
+      console.error("Get simulated payment methods error:", error);
+      res.status(500).json({ success: false, error: "Could not load saved test methods" });
+    }
+  });
+
+  app.post("/api/payments/mock-methods", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    const parsed = z.object({
+      type: mockPaymentMethodTypeEnum,
+      label: z.string().trim().min(1).max(80),
+      lastFour: z.string().regex(/^\d{4}$/).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Use a test method label and, optionally, four test digits" });
+    try {
+      const method = await saveMockPaymentMethod(userId, parsed.data);
+      res.status(201).json({ success: true, method });
+    } catch (error) {
+      console.error("Save simulated payment method error:", error);
+      res.status(500).json({ success: false, error: "Could not save test method" });
+    }
+  });
+
+  app.delete("/api/payments/mock-methods/:id", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    const deleted = await deleteMockPaymentMethod(userId, req.params.id);
+    res.status(deleted ? 200 : 404).json({ success: deleted, error: deleted ? undefined : "Test method not found" });
+  });
+
+  app.post("/api/payments/mock", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    const parsed = z.object({
+      assignmentType: z.enum(["player", "member"]),
+      assignmentId: z.string().min(1),
+      outcome: z.enum(["success", "failure"]),
+      methodId: z.string().optional(),
+      method: z.object({
+        type: mockPaymentMethodTypeEnum,
+        label: z.string().trim().min(1).max(80),
+        lastFour: z.string().regex(/^\d{4}$/).optional(),
+      }).optional(),
+      saveMethod: z.boolean().optional().default(false),
+    }).refine((value) => Boolean(value.methodId) !== Boolean(value.method), {
+      message: "Choose one saved method or enter a test method",
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Choose a test payment method and result" });
+    const user = await storage.getUser(userId);
+    if (!user?.activeClubId) return res.status(403).json({ success: false, error: "Choose a club before paying" });
+    try {
+      if (parsed.data.assignmentType === "player") {
+        const assignment = await storage.getFeeAssignment(parsed.data.assignmentId);
+        const fee = assignment ? await storage.getFee(assignment.feeId) : undefined;
+        const player = assignment ? await storage.getPlayer(assignment.playerId) : undefined;
+        if (!assignment || !fee || !player) return res.status(404).json({ success: false, error: "Fee assignment not found" });
+        if (fee.clubId !== user.activeClubId || !user.roles.includes("parent") ||
+            !(await storage.isPlayerGuardian(player.id, userId))) {
+          return res.status(403).json({ success: false, error: "You cannot pay this fee" });
+        }
+      } else {
+        const ownAssignments = await getMyFeeAssignments(userId);
+        const assignment = ownAssignments.memberAssignments.find((row) => row.assignment.id === parsed.data.assignmentId);
+        if (!assignment || assignment.assignment.clubId !== user.activeClubId || !user.roles.includes("coach")) {
+          return res.status(403).json({ success: false, error: "You cannot pay this fee" });
+        }
+      }
+      const result = await processMockPayment({
+        userId,
+        activeClubId: user.activeClubId,
+        outcome: parsed.data.outcome,
+        feeAssignmentId: parsed.data.assignmentType === "player" ? parsed.data.assignmentId : undefined,
+        memberFeeAssignmentId: parsed.data.assignmentType === "member" ? parsed.data.assignmentId : undefined,
+        methodId: parsed.data.methodId,
+        newMethod: parsed.data.method,
+        saveMethod: parsed.data.saveMethod,
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "ASSIGNMENT_NOT_FOUND" ? 404 : code.includes("OWNER") || code.includes("ACCESS") ? 403 : 400;
+      res.status(status).json({ success: false, error: code || "Could not process simulated payment" });
+    }
+  });
+
+  app.get("/api/payments/refund-requests/mine", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    try {
+      res.json({ success: true, requests: await getMyRefundRequests(userId) });
+    } catch (error) {
+      console.error("Get personal refund requests error:", error);
+      res.status(500).json({ success: false, error: "Could not load refund requests" });
+    }
+  });
+
+  app.post("/api/payments/refund-requests", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId || !user) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated refunds are unavailable" });
+    if (!user.activeClubId || !user.roles.includes("coach")) {
+      return res.status(403).json({ success: false, error: "Only coaches can request a refund" });
+    }
+    const parsed = z.object({
+      paymentId: z.string().min(1),
+      amount: z.number().int().positive(),
+      destinationLabel: z.string().trim().min(1).max(80),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Enter a refund amount and a test destination label" });
+    try {
+      const request = await requestCoachRefund({
+        userId,
+        activeClubId: user.activeClubId,
+        ...parsed.data,
+      });
+      res.status(201).json({ success: true, request });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "COACH_PAYMENT_NOT_FOUND" ? 404 : code.includes("CLUB_ACCESS") ? 403 : 400;
+      res.status(status).json({ success: false, error: code || "Could not submit refund request" });
+    }
+  });
+
+  app.get("/api/club-manager/fees/:clubId/refunds", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    try {
+      res.json({ success: true, requests: await getClubRefundRequests(req.params.clubId) });
+    } catch (error) {
+      console.error("Get club refund requests error:", error);
+      res.status(500).json({ success: false, error: "Could not load refund requests" });
+    }
+  });
+
+  app.post("/api/club-manager/refunds/:id/review", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    const user = userId ? await storage.getUser(userId) : undefined;
+    if (!userId || !user?.activeClubId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, user.activeClubId)) {
+      return res.status(403).json({ success: false, error: "ClubManager access required" });
+    }
+    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated refunds are unavailable" });
+    const parsed = z.object({
+      decision: z.enum(["issue", "reject"]),
+      note: z.string().trim().max(500).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Choose whether to issue or reject the refund" });
+    try {
+      const request = await decideCoachRefund({
+        requestId: req.params.id,
+        managerId: userId,
+        activeClubId: user.activeClubId,
+        ...parsed.data,
+      });
+      res.json({ success: true, request });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const status = code === "REFUND_NOT_FOUND" ? 404 : code.includes("ACCESS") ? 403 : 400;
+      res.status(status).json({ success: false, error: code || "Could not review refund" });
     }
   });
 

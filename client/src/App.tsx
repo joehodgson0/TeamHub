@@ -1,5 +1,5 @@
 import { Switch, Route } from "wouter";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { queryClient } from "./lib/queryClient";
@@ -25,9 +25,16 @@ import Settings from "@/pages/settings";
 import AddDependent from "@/pages/add-dependent";
 import NotFound from "@/pages/not-found";
 import TeamInvite from "@/pages/team-invite";
+import ClubManagerApply from "@/pages/club-manager-apply";
+import ClubManagerStatus from "@/pages/club-manager-status";
 
 function Router() {
   const { isAuthenticated, isLoading, user } = useAuth();
+  const managerApplicationsQuery = useQuery<{ applications?: Array<{ status: string }> }>({
+    queryKey: ["/api/club-manager/applications/mine"],
+    enabled: !!isAuthenticated && !!user && (!user.roles || user.roles.length === 0),
+    retry: false,
+  });
 
   if (isLoading) {
     return (
@@ -49,6 +56,7 @@ function Router() {
         <Route path="/forgot-password" component={ForgotPassword} />
         <Route path="/reset-password" component={ResetPassword} />
         <Route path="/team-invite" component={TeamInvite} />
+        <Route path="/club-manager/apply" component={ClubManagerApply} />
         <Route component={Landing} />
       </Switch>
     );
@@ -67,6 +75,12 @@ function Router() {
 
   // Show role selection if user has no roles (undefined, null, or empty array)
   if (user && (!user.roles || user.roles.length === 0)) {
+    if (managerApplicationsQuery.isLoading) {
+      return <div className="min-h-screen flex items-center justify-center"><p className="text-muted-foreground">Checking your club access…</p></div>;
+    }
+    if ((managerApplicationsQuery.data?.applications?.length ?? 0) > 0) {
+      return <AppLayout><ClubManagerStatus /></AppLayout>;
+    }
     return <RoleSelection />;
   }
 
@@ -81,6 +95,8 @@ function Router() {
         <Route path="/" component={Dashboard} />
         <Route path="/dashboard" component={Dashboard} />
         <Route path="/club" component={Club} />
+        <Route path="/club-manager/apply" component={ClubManagerApply} />
+        <Route path="/club-manager/status" component={ClubManagerStatus} />
         <Route path="/team" component={Team} />
         <Route path="/events" component={Events} />
         <Route path="/fees" component={Fees} />

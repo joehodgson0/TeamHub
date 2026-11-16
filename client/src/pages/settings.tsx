@@ -28,7 +28,7 @@ export default function Settings() {
   // Initialize selected roles when user data loads
   useEffect(() => {
     if (user?.roles) {
-      setSelectedRoles(user.roles);
+      setSelectedRoles(user.roles.filter((role): role is "coach" | "parent" => role === "coach" || role === "parent"));
     }
   }, [user?.roles]);
 

@@ -85,7 +85,8 @@ export function useAuth() {
     associateWithClub,
     logout,
     // Helper method to check if user has a specific role
-    hasRole: (role: "coach" | "parent" | "admin") => user?.roles?.includes(role) || false,
+    hasRole: (role: "coach" | "parent" | "admin" | "clubManager") => user?.roles?.includes(role) || false,
     isAdmin: user?.roles?.includes("admin") || false,
+    isClubManager: user?.roles?.includes("clubManager") || false,
   };
 }

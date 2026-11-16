@@ -21,12 +21,36 @@ export const userSchema = z.object({
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   profileImageUrl: z.string().optional(),
-  roles: z.array(z.enum(["coach", "parent", "admin"])).default([]),
+  roles: z.array(z.enum(["coach", "parent", "admin", "clubManager"])).default([]),
   clubId: z.string().optional(),
+  activeClubId: z.string().optional(),
+  clubMemberships: z.array(z.object({
+    clubId: z.string(),
+    clubName: z.string(),
+    roles: z.array(z.enum(["coach", "parent", "clubManager"])),
+  })).optional(),
   teamIds: z.array(z.string()).default([]),
   welcomeEmailSentAt: z.date().optional(),
   createdAt: z.date().default(() => new Date()),
   updatedAt: z.date().default(() => new Date()),
+});
+
+export const clubRoleEnum = z.enum(["coach", "parent", "clubManager"]);
+export type ClubRole = z.infer<typeof clubRoleEnum>;
+
+export const clubManagerApplicationStatusEnum = z.enum(["pending", "approved", "rejected"]);
+export const clubManagerApplicationSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  applicantName: z.string(),
+  requestedClubName: z.string(),
+  requestedClubId: z.string().nullable().optional(),
+  requestNewClub: z.boolean().default(false),
+  status: clubManagerApplicationStatusEnum.default("pending"),
+  reviewNote: z.string().nullable().optional(),
+  reviewedBy: z.string().nullable().optional(),
+  createdAt: z.date().default(() => new Date()),
+  reviewedAt: z.date().nullable().optional(),
 });
 
 export const roleSelectionSchema = z.object({
@@ -41,6 +65,7 @@ export const clubSchema = z.object({
   established: z.string().optional(),
   totalTeams: z.number().default(0),
   totalPlayers: z.number().default(0),
+  platformFeeBps: z.number().int().min(0).max(10000).default(0),
   createdAt: z.date().default(() => new Date()),
 });
 
@@ -53,6 +78,10 @@ export const createClubSchema = z.object({
   established: z.string().optional(),
 });
 export type CreateClub = z.infer<typeof createClubSchema>;
+
+export const updateClubCommissionSchema = z.object({
+  platformFeeBps: z.number().int().min(0).max(10000),
+});
 
 // Team schema  
 export const teamSchema = z.object({
@@ -260,8 +289,9 @@ export const users = pgTable("users", {
   firstName: varchar("first_name"), // For Replit Auth or traditional registration
   lastName: varchar("last_name"), // For Replit Auth or traditional registration
   profileImageUrl: varchar("profile_image_url"), // For Replit Auth
-  roles: json("roles").$type<("coach" | "parent" | "admin")[]>().notNull().default([]),
+  roles: json("roles").$type<("coach" | "parent" | "admin" | "clubManager")[]>().notNull().default([]),
   clubId: varchar("club_id"),
+  activeClubId: varchar("active_club_id"),
   teamIds: json("team_ids").$type<string[]>().notNull().default([]),
   welcomeEmailSentAt: timestamp("welcome_email_sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -290,8 +320,46 @@ export const clubs = pgTable("clubs", {
   established: varchar("established"),
   totalTeams: integer("total_teams").notNull().default(0),
   totalPlayers: integer("total_players").notNull().default(0),
+  platformFeeBps: integer("platform_fee_bps").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const clubMemberships = pgTable(
+  "club_memberships",
+  {
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    roles: jsonb("roles").$type<ClubRole[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.clubId] }),
+    index("IDX_club_memberships_club").on(table.clubId),
+  ],
+);
+
+export const clubManagerApplications = pgTable(
+  "club_manager_applications",
+  {
+    id: varchar("id").primaryKey(),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    applicantName: varchar("applicant_name").notNull(),
+    requestedClubName: varchar("requested_club_name").notNull(),
+    requestedClubId: varchar("requested_club_id").references(() => clubs.id, { onDelete: "set null" }),
+    requestNewClub: boolean("request_new_club").notNull().default(false),
+    status: varchar("status").notNull().default("pending"),
+    reviewNote: text("review_note"),
+    reviewedBy: varchar("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    reviewedAt: timestamp("reviewed_at"),
+  },
+  (table) => [
+    index("IDX_club_manager_applications_user").on(table.userId),
+    index("IDX_club_manager_applications_status").on(table.status),
+    check("club_manager_application_status_check", sql`${table.status} in ('pending', 'approved', 'rejected')`),
+  ],
+);
 
 export const teams = pgTable("teams", {
   id: varchar("id").primaryKey(),
@@ -433,7 +501,7 @@ export const feeAssignmentStatusEnum = z.enum(["pending", "paid", "overdue", "pa
 export type FeeAssignmentStatus = z.infer<typeof feeAssignmentStatusEnum>;
 
 // Payment status type
-export const paymentStatusEnum = z.enum(["pending", "succeeded", "failed", "refunded"]);
+export const paymentStatusEnum = z.enum(["pending", "succeeded", "failed", "refunded", "partially_refunded"]);
 export type PaymentStatus = z.infer<typeof paymentStatusEnum>;
 
 // Payment provider type
@@ -480,7 +548,8 @@ export const feeAssignmentSchema = z.object({
 // Payment schema - Zod validation
 export const paymentSchema = z.object({
   id: z.string(),
-  feeAssignmentId: z.string(),
+  feeAssignmentId: z.string().nullable().optional(),
+  memberFeeAssignmentId: z.string().nullable().optional(),
   amount: z.number().int().positive(),
   provider: paymentProviderEnum,
   providerSessionId: z.string(),
@@ -488,6 +557,10 @@ export const paymentSchema = z.object({
   status: paymentStatusEnum.default("pending"),
   paidByUserId: z.string(),
   receiptUrl: z.string().nullable().optional(),
+  refundedAmount: z.number().int().nonnegative().default(0),
+  commissionBps: z.number().int().min(0).max(10000).default(0),
+  platformFeeAmount: z.number().int().nonnegative().default(0),
+  clubNetAmount: z.number().int().nonnegative().default(0),
   createdAt: z.date().default(() => new Date()),
 });
 
@@ -546,10 +619,95 @@ export const createFeeEnrollmentSchema = z.object({
 });
 export type CreateFeeEnrollment = z.infer<typeof createFeeEnrollmentSchema>;
 
+export const feePlanAudienceEnum = z.enum(["parent", "coach", "midweek", "custom"]);
+export type FeePlanAudience = z.infer<typeof feePlanAudienceEnum>;
+export const feePlanFrequencyEnum = z.enum(["once", "weekly", "monthly", "custom"]);
+export const feePlanSchema = z.object({
+  id: z.string(),
+  clubId: z.string(),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).nullable().optional(),
+  audience: feePlanAudienceEnum,
+  frequency: feePlanFrequencyEnum,
+  amount: z.number().int().positive(),
+  currency: z.string().length(3).default("gbp"),
+  dueDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).min(1).max(36),
+  targetType: z.enum(["all", "teams", "people"]).default("all"),
+  targetIds: z.array(z.string()).default([]),
+  active: z.boolean().default(true),
+  createdBy: z.string(),
+  createdAt: z.date().default(() => new Date()),
+  updatedAt: z.date().default(() => new Date()),
+});
+export const createFeePlanSchema = feePlanSchema.pick({
+  name: true,
+  description: true,
+  audience: true,
+  frequency: true,
+  amount: true,
+  dueDates: true,
+  targetType: true,
+  targetIds: true,
+});
+
+export const mockPaymentMethodTypeEnum = z.enum(["card", "apple_pay", "google_pay", "bank_debit"]);
+export const mockPaymentMethodSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  type: mockPaymentMethodTypeEnum,
+  label: z.string().min(1).max(80),
+  lastFour: z.string().regex(/^\d{4}$/).nullable().optional(),
+  createdAt: z.date().default(() => new Date()),
+});
+
+export const refundRequestStatusEnum = z.enum(["pending", "approved", "rejected", "issued"]);
+export const refundRequestSchema = z.object({
+  id: z.string(),
+  paymentId: z.string(),
+  clubId: z.string(),
+  requestedByUserId: z.string(),
+  amount: z.number().int().positive(),
+  destinationLabel: z.string().trim().min(1).max(80),
+  status: refundRequestStatusEnum.default("pending"),
+  handledByUserId: z.string().nullable().optional(),
+  decisionNote: z.string().nullable().optional(),
+  createdAt: z.date().default(() => new Date()),
+  updatedAt: z.date().default(() => new Date()),
+});
+
+export const feePlans = pgTable(
+  "fee_plans",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    name: varchar("name").notNull(),
+    description: text("description"),
+    audience: varchar("audience").notNull(),
+    frequency: varchar("frequency").notNull(),
+    amount: integer("amount").notNull(),
+    currency: varchar("currency", { length: 3 }).notNull().default("gbp"),
+    dueDates: jsonb("due_dates").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    targetType: varchar("target_type").notNull().default("all"),
+    targetIds: jsonb("target_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    active: boolean("active").notNull().default(true),
+    createdBy: varchar("created_by").notNull().references(() => users.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_fee_plans_club").on(table.clubId),
+    check("fee_plans_audience_check", sql`${table.audience} in ('parent', 'coach', 'midweek', 'custom')`),
+    check("fee_plans_frequency_check", sql`${table.frequency} in ('once', 'weekly', 'monthly', 'custom')`),
+    check("fee_plans_target_type_check", sql`${table.targetType} in ('all', 'teams', 'people')`),
+  ],
+);
+
 // Fees table - Drizzle definition
 export const fees = pgTable("fees", {
   id: varchar("id").primaryKey(),
   clubId: varchar("club_id").notNull(),
+  feePlanId: varchar("fee_plan_id").references(() => feePlans.id, { onDelete: "set null" }),
+  audience: varchar("audience"),
   name: varchar("name").notNull(),
   description: text("description"),
   amount: integer("amount").notNull(), // In pence (e.g., 2000 = £20.00)
@@ -579,6 +737,27 @@ export const feeAssignments = pgTable("fee_assignments", {
   reminderCount: integer("reminder_count").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const memberFeeAssignments = pgTable(
+  "member_fee_assignments",
+  {
+    id: varchar("id").primaryKey(),
+    feeId: varchar("fee_id").notNull().references(() => fees.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status").notNull().default("pending"),
+    amountDue: integer("amount_due").notNull(),
+    amountPaid: integer("amount_paid").notNull().default(0),
+    paidAt: timestamp("paid_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_member_fee_assignments_user").on(table.userId),
+    index("IDX_member_fee_assignments_club").on(table.clubId),
+    index("IDX_member_fee_assignments_fee").on(table.feeId),
+    check("member_fee_assignment_status_check", sql`${table.status} in ('pending', 'paid', 'overdue', 'partial', 'cancelled')`),
+  ],
+);
 
 // Fee schedules table - Per-season default fee amounts set by club admins
 export const feeSchedules = pgTable("fee_schedules", {
@@ -613,7 +792,8 @@ export const feeEnrollments = pgTable("fee_enrollments", {
 // Payments table - Individual payment transactions
 export const payments = pgTable("payments", {
   id: varchar("id").primaryKey(),
-  feeAssignmentId: varchar("fee_assignment_id").notNull(),
+  feeAssignmentId: varchar("fee_assignment_id"),
+  memberFeeAssignmentId: varchar("member_fee_assignment_id").references(() => memberFeeAssignments.id, { onDelete: "set null" }),
   amount: integer("amount").notNull(), // In pence
   provider: varchar("provider").notNull(), // stripe, sumup, manual
   providerSessionId: varchar("provider_session_id").notNull(),
@@ -621,8 +801,54 @@ export const payments = pgTable("payments", {
   status: varchar("status").notNull().default("pending"), // pending, succeeded, failed, refunded
   paidByUserId: varchar("paid_by_user_id").notNull(),
   receiptUrl: varchar("receipt_url"),
+  refundedAmount: integer("refunded_amount").notNull().default(0),
+  commissionBps: integer("commission_bps").notNull().default(0),
+  platformFeeAmount: integer("platform_fee_amount").notNull().default(0),
+  clubNetAmount: integer("club_net_amount").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => [
+  check("payments_assignment_target_check", sql`(${table.feeAssignmentId} is not null) <> (${table.memberFeeAssignmentId} is not null)`),
+  check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
+]);
+
+export const mockPaymentMethods = pgTable(
+  "mock_payment_methods",
+  {
+    id: varchar("id").primaryKey(),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    type: varchar("type").notNull(),
+    label: varchar("label").notNull(),
+    lastFour: varchar("last_four", { length: 4 }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_mock_payment_methods_user").on(table.userId),
+    check("mock_payment_method_type_check", sql`${table.type} in ('card', 'apple_pay', 'google_pay', 'bank_debit')`),
+    check("mock_payment_method_last_four_check", sql`${table.lastFour} is null or ${table.lastFour} ~ '^[0-9]{4}$'`),
+  ],
+);
+
+export const refundRequests = pgTable(
+  "refund_requests",
+  {
+    id: varchar("id").primaryKey(),
+    paymentId: varchar("payment_id").notNull().references(() => payments.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    requestedByUserId: varchar("requested_by_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    amount: integer("amount").notNull(),
+    destinationLabel: varchar("destination_label").notNull(),
+    status: varchar("status").notNull().default("pending"),
+    handledByUserId: varchar("handled_by_user_id").references(() => users.id, { onDelete: "set null" }),
+    decisionNote: text("decision_note"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_refund_requests_club").on(table.clubId),
+    index("IDX_refund_requests_payment").on(table.paymentId),
+    check("refund_requests_status_check", sql`${table.status} in ('pending', 'approved', 'rejected', 'issued')`),
+  ],
+);
 
 // Insert schemas
 export const insertUserSchema = createInsertSchema(users).omit({ createdAt: true });
@@ -638,9 +864,17 @@ export const insertFeeAssignmentSchema = createInsertSchema(feeAssignments).omit
 export const insertPaymentSchema = createInsertSchema(payments).omit({ createdAt: true });
 export const insertFeeScheduleSchema = createInsertSchema(feeSchedules).omit({ createdAt: true, updatedAt: true });
 export const insertFeeEnrollmentSchema = createInsertSchema(feeEnrollments).omit({ createdAt: true });
+export const insertClubMembershipSchema = createInsertSchema(clubMemberships);
+export const insertClubManagerApplicationSchema = createInsertSchema(clubManagerApplications).omit({ createdAt: true });
+export const insertFeePlanSchema = createInsertSchema(feePlans).omit({ createdAt: true, updatedAt: true });
+export const insertMemberFeeAssignmentSchema = createInsertSchema(memberFeeAssignments).omit({ createdAt: true });
+export const insertMockPaymentMethodSchema = createInsertSchema(mockPaymentMethods).omit({ createdAt: true });
+export const insertRefundRequestSchema = createInsertSchema(refundRequests).omit({ createdAt: true, updatedAt: true });
 
 // Type exports for Replit Auth
-export type User = typeof users.$inferSelect;
+export type User = typeof users.$inferSelect & {
+  clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
+};
 export type UpsertUser = typeof users.$inferInsert;
 export type RoleSelection = z.infer<typeof roleSelectionSchema>;
 export type Club = z.infer<typeof clubSchema>;
@@ -667,6 +901,12 @@ export type FeeAssignment = typeof feeAssignments.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type FeeSchedule = typeof feeSchedules.$inferSelect;
 export type FeeEnrollment = typeof feeEnrollments.$inferSelect;
+export type ClubMembership = typeof clubMemberships.$inferSelect;
+export type ClubManagerApplication = typeof clubManagerApplications.$inferSelect;
+export type FeePlan = typeof feePlans.$inferSelect;
+export type MemberFeeAssignment = typeof memberFeeAssignments.$inferSelect;
+export type MockPaymentMethod = typeof mockPaymentMethods.$inferSelect;
+export type RefundRequest = typeof refundRequests.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;
@@ -684,3 +924,10 @@ export type InsertFeeAssignment = z.infer<typeof insertFeeAssignmentSchema>;
 export type InsertPayment = z.infer<typeof insertPaymentSchema>;
 export type InsertFeeSchedule = z.infer<typeof insertFeeScheduleSchema>;
 export type InsertFeeEnrollment = z.infer<typeof insertFeeEnrollmentSchema>;
+export type InsertClubMembership = z.infer<typeof insertClubMembershipSchema>;
+export type InsertClubManagerApplication = z.infer<typeof insertClubManagerApplicationSchema>;
+export type InsertFeePlan = z.infer<typeof insertFeePlanSchema>;
+export type InsertMemberFeeAssignment = z.infer<typeof insertMemberFeeAssignmentSchema>;
+export type InsertMockPaymentMethod = z.infer<typeof insertMockPaymentMethodSchema>;
+export type InsertRefundRequest = z.infer<typeof insertRefundRequestSchema>;
+export type CreateFeePlan = z.infer<typeof createFeePlanSchema>;
