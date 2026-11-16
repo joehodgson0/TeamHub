@@ -85,9 +85,20 @@ export default function ClubManagerApply() {
         <Card className="border-border/80 shadow-sm">
           <CardHeader>
             <CardTitle className="text-xl">Application details</CardTitle>
-            <CardDescription>Your request is tied to your signed-in account.</CardDescription>
+            <CardDescription>
+              {user
+                ? "Your request is tied to your signed-in account."
+                : "Create an account and send your request for administrator review."}
+            </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent>
+            <form
+              className="space-y-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyMutation.mutate();
+              }}
+            >
             <div className="space-y-2">
               <Label htmlFor="applicant-name">Full name</Label>
               <Input id="applicant-name" autoComplete="name" value={user ? applicantName : accountName} readOnly={!!user} onChange={(e) => setAccountName(e.target.value)} required />
@@ -117,10 +128,11 @@ export default function ClubManagerApply() {
               </div>
             )}
             {applyMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{applyMutation.error.message}</p>}
-            <Button className="w-full" disabled={!canSubmit || applyMutation.isPending} onClick={() => applyMutation.mutate()}>
+            <Button type="submit" className="w-full" disabled={!canSubmit || applyMutation.isPending}>
               {applyMutation.isPending ? "Sending application…" : "Submit for review"} <ChevronRight className="ml-2 h-4 w-4" />
             </Button>
             <p className="text-xs leading-relaxed text-muted-foreground">Submitting does not grant access immediately. You can check the decision on your application status page.</p>
+            </form>
           </CardContent>
         </Card>
       </div>
