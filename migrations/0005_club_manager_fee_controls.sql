@@ -7,7 +7,9 @@ ALTER TABLE users
 
 UPDATE users
 SET active_club_id = club_id
-WHERE active_club_id IS NULL AND club_id IS NOT NULL;
+WHERE active_club_id IS NULL
+  AND club_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM clubs c WHERE c.id = users.club_id);
 
 ALTER TABLE clubs
   ADD COLUMN IF NOT EXISTS platform_fee_bps integer NOT NULL DEFAULT 0;
@@ -35,6 +37,7 @@ SELECT u.id, u.club_id,
   )
 FROM users u
 WHERE u.club_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM clubs c WHERE c.id = u.club_id)
   AND EXISTS (
     SELECT 1
     FROM jsonb_array_elements_text(u.roles::jsonb) AS role

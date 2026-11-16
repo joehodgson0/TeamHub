@@ -160,24 +160,37 @@ export class DatabaseStorage implements IStorage {
     let teamIds: string[] = user.teamIds || [];
     let memberships: Array<{ clubId: string; clubName: string; roles: ClubRole[] }> = [];
     if (activeClubId) {
-      const [membership] = await db.select().from(clubMemberships).where(and(
-        eq(clubMemberships.userId, user.id),
-        eq(clubMemberships.clubId, activeClubId),
-      ));
-      if (membership) {
-        roles = [...membership.roles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
-        if (membership.roles.includes("clubManager")) {
+      const savedMemberships = await this.getClubMembershipsForUser(user.id);
+      memberships = savedMemberships.map(({ clubId, clubName, roles: memberRoles }) => ({
+        clubId,
+        clubName,
+        roles: memberRoles,
+      }));
+      let activeMembershipRoles = savedMemberships.find((membership) => membership.clubId === activeClubId)?.roles;
+
+      // Existing accounts may predate club_memberships; preserve their single-club coach/parent access.
+      if (!activeMembershipRoles && user.clubId === activeClubId) {
+        const legacyRoles = (user.roles || []).filter(
+          (role: string): role is ClubRole => role === "coach" || role === "parent",
+        );
+        if (legacyRoles.length) {
+          const legacyClub = await this.getClub(activeClubId);
+          if (legacyClub) {
+            activeMembershipRoles = legacyRoles;
+            memberships.push({ clubId: activeClubId, clubName: legacyClub.name, roles: legacyRoles });
+          }
+        }
+      }
+
+      if (activeMembershipRoles) {
+        roles = [...activeMembershipRoles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
+        if (activeMembershipRoles.includes("clubManager")) {
           // A club manager receives coach-level tools only inside the selected club.
           roles = [...new Set([...roles, "coach"])];
           teamIds = (await db.select({ id: teams.id }).from(teams).where(eq(teams.clubId, activeClubId)))
             .map((team) => team.id);
         }
       }
-      memberships = (await this.getClubMembershipsForUser(user.id)).map(({ clubId, clubName, roles: memberRoles }) => ({
-        clubId,
-        clubName,
-        roles: memberRoles,
-      }));
     } else if (user.roles?.includes("admin")) {
       roles = ["admin"];
     }
