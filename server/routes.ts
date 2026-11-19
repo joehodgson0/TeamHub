@@ -2471,35 +2471,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // GET /api/fees/:id - Get a single fee with assignments
-  app.get("/api/fees/:id", async (req: any, res) => {
-    try {
-      const userId = getUserIdFromSession(req);
-      if (!userId) {
-        return res.status(401).json({ success: false, error: "Unauthorized" });
-      }
-
-      const { id } = req.params;
-      const fee = await storage.getFee(id);
-
-      if (!fee) {
-        return res.status(404).json({ success: false, error: "Fee not found" });
-      }
-
-      // Verify user has access to this club's fees
-      const user = await storage.getUser(userId);
-      if (!user || user.clubId !== fee.clubId) {
-        return res.status(403).json({ success: false, error: "Access denied" });
-      }
-
-      const assignments = await storage.getFeeAssignmentsByFeeId(id);
-      res.json({ success: true, fee, assignments });
-    } catch (error) {
-      console.error("Get fee error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch fee" });
-    }
-  });
-
   // POST /api/fees - Create a new fee
   app.post("/api/fees", async (req: any, res) => {
     try {
@@ -3900,6 +3871,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Run reminder sweep error:", error);
       res.status(500).json({ success: false, error: "Failed to run reminder sweep" });
+    }
+  });
+
+  // Keep this parameterized route after static /api/fees/* GET routes.
+  app.get("/api/fees/:id", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) {
+        return res.status(401).json({ success: false, error: "Unauthorized" });
+      }
+
+      const { id } = req.params;
+      const fee = await storage.getFee(id);
+
+      if (!fee) {
+        return res.status(404).json({ success: false, error: "Fee not found" });
+      }
+
+      // Verify user has access to this club's fees
+      const user = await storage.getUser(userId);
+      if (!user || user.clubId !== fee.clubId) {
+        return res.status(403).json({ success: false, error: "Access denied" });
+      }
+
+      const assignments = await storage.getFeeAssignmentsByFeeId(id);
+      res.json({ success: true, fee, assignments });
+    } catch (error) {
+      console.error("Get fee error:", error);
+      res.status(500).json({ success: false, error: "Failed to fetch fee" });
     }
   });
 
