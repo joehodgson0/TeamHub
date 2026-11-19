@@ -12,7 +12,7 @@ type AssignmentRow = {
   amountPaid: number;
   status: string;
   dueDate?: string;
-  fee?: { name?: string };
+  fee?: { name?: string; dueDate?: string };
   player?: { name?: string };
 };
 
@@ -64,8 +64,8 @@ export default function MyFeeAssignments() {
     },
   });
   const rows: AssignmentRow[] = useMemo(() => {
-    const player = (feesQuery.data?.playerAssignments || []).map((row: any) => ({ ...row.assignment, kind: 'player' as const, fee: row.fee, player: row.player }));
-    const member = (feesQuery.data?.memberAssignments || []).map((row: any) => ({ ...row.assignment, kind: 'member' as const, fee: row.fee }));
+    const player = (feesQuery.data?.playerAssignments || []).map((row: any) => ({ ...row.assignment, dueDate: row.fee?.dueDate, kind: 'player' as const, fee: row.fee, player: row.player }));
+    const member = (feesQuery.data?.memberAssignments || []).map((row: any) => ({ ...row.assignment, dueDate: row.fee?.dueDate, kind: 'member' as const, fee: row.fee }));
     return [...player, ...member].sort((a, b) => new Date(a.dueDate || 0).getTime() - new Date(b.dueDate || 0).getTime());
   }, [feesQuery.data]);
   const methods = methodsQuery.data?.methods || [];
