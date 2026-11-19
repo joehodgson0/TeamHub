@@ -63,6 +63,7 @@ integrations = ["javascript_database:1.0.0", "javascript_log_in_with_replit:1.0.
 
 [userenv.production]
 APP_URL = "https://teamhubuk.net"
+EXPO_PUBLIC_API_URL = "https://team-hub-uk.replit.app"
 
 [postMerge]
 path = "scripts/post-merge.sh"
