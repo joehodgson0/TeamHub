@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_BASE_URL } from '@/lib/config';
 import { apiRequest } from '@/lib/queryClient';
 import { useUser } from '@/context/UserContext';
+import { StripeProvider, useStripe } from '@stripe/stripe-react-native';
 
 type AssignmentRow = {
   id: string;
@@ -19,9 +20,42 @@ type AssignmentRow = {
 const money = (pence: number) => `£${(Number(pence || 0) / 100).toFixed(2)}`;
 const titleCase = (value: string) => value ? value[0].toUpperCase() + value.slice(1).replaceAll('_', ' ') : 'Due';
 
+type StripePaymentConfig = {
+  enabled?: boolean;
+  mode?: 'test' | 'live' | 'disabled';
+  publishableKey?: string | null;
+  applePayMerchantId?: string | null;
+  googlePayEnabled?: boolean;
+  mockEnabled?: boolean;
+  message?: string | null;
+};
+
 export default function MyFeeAssignments() {
+  const configQuery = useQuery({
+    queryKey: ['/api/payments/config'],
+    queryFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/payments/config`, { credentials: 'include' });
+      if (!response.ok) throw new Error('Could not load payment settings');
+      return response.json();
+    },
+  });
+  const paymentConfig = configQuery.data as StripePaymentConfig | undefined;
+
+  return (
+    <StripeProvider
+      publishableKey={paymentConfig?.publishableKey || ''}
+      merchantIdentifier={paymentConfig?.applePayMerchantId || undefined}
+      urlScheme="teamhub"
+    >
+      <MyFeeAssignmentsContent paymentConfig={paymentConfig} />
+    </StripeProvider>
+  );
+}
+
+function MyFeeAssignmentsContent({ paymentConfig }: { paymentConfig?: StripePaymentConfig }) {
   const queryClient = useQueryClient();
-  const { isCoach } = useUser();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+  const { isCoach, user } = useUser();
   const [methodType, setMethodType] = useState<'card' | 'apple_pay' | 'google_pay' | 'bank_debit'>(Platform.OS === 'ios' ? 'apple_pay' : Platform.OS === 'android' ? 'google_pay' : 'card');
   const [methodLabel, setMethodLabel] = useState(Platform.OS === 'ios' ? 'Test Apple Pay' : Platform.OS === 'android' ? 'Test Google Pay' : 'Test card');
   const [refundAmounts, setRefundAmounts] = useState<Record<string, string>>({});
@@ -30,6 +64,7 @@ export default function MyFeeAssignments() {
   const [checkoutMode, setCheckoutMode] = useState<'saved' | 'new'>('new');
   const [checkoutMethodId, setCheckoutMethodId] = useState('');
   const [saveForLater, setSaveForLater] = useState(true);
+  const [saveCardForLater, setSaveCardForLater] = useState(false);
   const [testLastFour, setTestLastFour] = useState('');
   const feesQuery = useQuery({
     queryKey: ['/api/fees/mine'],
@@ -69,7 +104,7 @@ export default function MyFeeAssignments() {
     return [...player, ...member].sort((a, b) => new Date(a.dueDate || 0).getTime() - new Date(b.dueDate || 0).getTime());
   }, [feesQuery.data]);
   const methods = methodsQuery.data?.methods || [];
-  const mockEnabled = methodsQuery.data?.enabled !== false;
+  const mockEnabled = methodsQuery.data?.enabled === true;
   const dueTotal = rows.reduce((sum, row) => sum + Math.max(0, Number(row.amountDue || 0) - Number(row.amountPaid || 0)), 0);
 
   const addMethod = useMutation({
@@ -86,6 +121,56 @@ export default function MyFeeAssignments() {
     }),
     onSuccess: async () => {
       setCheckoutRow(null);
+      await queryClient.invalidateQueries({ queryKey: ['/api/fees/mine'] });
+      await queryClient.invalidateQueries({ queryKey: ['/api/payments/history'] });
+      await queryClient.invalidateQueries({ queryKey: ['/api/payments/mock-methods'] });
+    },
+  });
+  const stripePay = useMutation({
+    mutationFn: async (row: AssignmentRow) => {
+      if (!paymentConfig?.enabled) throw new Error(paymentConfig?.message || 'Stripe payments are unavailable.');
+      const response = await apiRequest('/api/payments/intent', {
+        method: 'POST',
+        body: JSON.stringify({
+          assignmentKind: row.kind,
+          assignmentId: row.id,
+          saveForLater: saveCardForLater,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.error || 'Could not start the payment.');
+
+      const initialized = await initPaymentSheet({
+        merchantDisplayName: 'TeamHub',
+        paymentIntentClientSecret: data.paymentIntentClientSecret,
+        customerId: data.customerId,
+        customerEphemeralKeySecret: data.customerEphemeralKeySecret,
+        ...(Platform.OS === 'ios' && paymentConfig.applePayMerchantId
+          ? { applePay: { merchantCountryCode: 'GB' } }
+          : {}),
+        ...(Platform.OS === 'android' && paymentConfig.googlePayEnabled
+          ? { googlePay: { merchantCountryCode: 'GB', currencyCode: data.currency, testEnv: data.mode !== 'live' } }
+          : {}),
+        ...(user?.email ? { defaultBillingDetails: { email: user.email } } : {}),
+        allowsDelayedPaymentMethods: false,
+        returnURL: 'teamhub://stripe-redirect',
+      });
+      if (initialized.error) throw new Error(initialized.error.localizedMessage || initialized.error.message);
+
+      const presented = await presentPaymentSheet();
+      if (presented.error?.code === 'Canceled') return { cancelled: true };
+      if (presented.error) throw new Error(presented.error.localizedMessage || presented.error.message);
+
+      const confirmation = await apiRequest('/api/payments/confirm-intent', {
+        method: 'POST',
+        body: JSON.stringify({ paymentId: data.paymentId, paymentIntentId: data.paymentIntentId }),
+      });
+      const confirmed = await confirmation.json();
+      if (!confirmation.ok || !confirmed.success) throw new Error(confirmed.error || 'Payment completed but could not be confirmed.');
+      return { cancelled: false };
+    },
+    onSuccess: async (result) => {
+      if (result.cancelled) return;
       await queryClient.invalidateQueries({ queryKey: ['/api/fees/mine'] });
       await queryClient.invalidateQueries({ queryKey: ['/api/payments/history'] });
       await queryClient.invalidateQueries({ queryKey: ['/api/payments/mock-methods'] });
@@ -115,7 +200,6 @@ export default function MyFeeAssignments() {
       body: JSON.stringify({
         paymentId: payment.id,
         amount: Math.round(Number(refundAmounts[payment.id] || 0) * 100),
-        destinationLabel: refundDestinations[payment.id]?.trim() || 'Original payment method',
       }),
     }),
     onSuccess: async () => {
@@ -128,7 +212,10 @@ export default function MyFeeAssignments() {
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>My fees</Text>
       <Text style={styles.summary}>Next fee total: {money(dueTotal)}</Text>
-      <Text style={styles.caption}>Payments are simulated in development and test environments only. Do not enter real card or bank details.</Text>
+      <Text style={styles.caption}>Stripe securely handles card and wallet details. TeamHub does not store card or bank details{paymentConfig?.mode && paymentConfig.mode !== 'disabled' ? ` · ${paymentConfig.mode} mode` : ''}.</Text>
+      {paymentConfig?.enabled && <TouchableOpacity style={styles.saveToggle} onPress={() => setSaveCardForLater((current) => !current)} accessibilityRole="checkbox" accessibilityState={{ checked: saveCardForLater }}>
+        <Text style={styles.secondaryText}>Save card securely with Stripe for future payments: {saveCardForLater ? 'On' : 'Off'}</Text>
+      </TouchableOpacity>}
       {feesQuery.isLoading ? <Text style={styles.muted}>Loading fee schedule…</Text> : feesQuery.isError ? <Text style={styles.error}>{feesQuery.error.message}</Text> : rows.length === 0 ? <Text style={styles.empty}>No fee payments are due.</Text> : rows.map((row) => {
         const remaining = Math.max(0, Number(row.amountDue || 0) - Number(row.amountPaid || 0));
         return (
@@ -140,18 +227,24 @@ export default function MyFeeAssignments() {
             {row.player?.name ? <Text style={styles.muted}>{row.player.name}</Text> : null}
             <Text style={styles.detail}>Due {row.dueDate ? new Date(row.dueDate).toLocaleDateString() : 'date not set'} · {money(remaining)} remaining</Text>
             {remaining > 0 && (
-              <TouchableOpacity style={[styles.payButton, (!mockEnabled || pay.isPending) && styles.disabled]} disabled={!mockEnabled || pay.isPending} onPress={() => openCheckout(row)}>
-                <Text style={styles.payText}>Pay</Text>
-              </TouchableOpacity>
+              <View style={styles.row}>
+                {paymentConfig?.enabled && <TouchableOpacity style={[styles.payButton, stripePay.isPending && styles.disabled]} disabled={stripePay.isPending} onPress={() => stripePay.mutate(row)}>
+                  <Text style={styles.payText}>{stripePay.isPending ? 'Opening payment…' : 'Pay securely'}</Text>
+                </TouchableOpacity>}
+                {mockEnabled && <TouchableOpacity style={styles.secondaryButton} disabled={pay.isPending} onPress={() => openCheckout(row)}>
+                  <Text style={styles.secondaryText}>Test simulation</Text>
+                </TouchableOpacity>}
+              </View>
             )}
           </View>
         );
       })}
       {pay.isError ? <Text style={styles.error}>{pay.error.message}</Text> : null}
+      {stripePay.isError ? <Text style={styles.error}>{stripePay.error.message}</Text> : null}
       {mockEnabled ? (
         <View style={styles.methodCard}>
-          <Text style={styles.cardTitle}>Test payment method</Text>
-          <Text style={styles.caption}>Wallet buttons here are simulated labels, not Apple Pay or Google Pay transactions.</Text>
+          <Text style={styles.cardTitle}>Test payment simulator</Text>
+          <Text style={styles.caption}>Success/failure controls are for development and test only. These are not real card or wallet payments.</Text>
           <View style={styles.row}>
             {(['card', 'apple_pay', 'google_pay', 'bank_debit'] as const).map((type) => (
               <TouchableOpacity key={type} style={[styles.chip, methodType === type && styles.chipActive]} onPress={() => {
@@ -172,7 +265,7 @@ export default function MyFeeAssignments() {
           {methods.map((method: any) => <Text style={styles.muted} key={method.id}>Saved: {method.label || method.type}</Text>)}
           {addMethod.isError ? <Text style={styles.error}>{addMethod.error.message}</Text> : null}
         </View>
-      ) : <Text style={styles.notice}>Payments are not enabled in this environment.</Text>}
+      ) : !paymentConfig?.enabled ? <Text style={styles.notice}>{paymentConfig?.message || 'Stripe payments are not enabled in this environment.'}</Text> : null}
       {isCoach && <View style={styles.methodCard}>
         <Text style={styles.cardTitle}>Payment history and refund requests</Text>
         {paymentsQuery.isLoading ? <Text style={styles.muted}>Loading payment history…</Text> : paymentsQuery.isError ? <Text style={styles.error}>{paymentsQuery.error.message}</Text> : (paymentsQuery.data?.payments || []).length === 0 ? <Text style={styles.muted}>No payments recorded yet.</Text> : (paymentsQuery.data?.payments || []).map((payment: any) => {
@@ -181,10 +274,10 @@ export default function MyFeeAssignments() {
           return <View key={payment.id} style={styles.historyRow}>
             <Text style={styles.cardTitle}>{payment.feeName || 'Coach fee'} · {money(payment.amount)}</Text>
             <Text style={styles.muted}>{payment.status} · {payment.createdAt ? new Date(payment.createdAt).toLocaleDateString() : ''}</Text>
-            {refundable && mockEnabled && <View style={styles.refundForm}>
+            {refundable && (payment.provider === 'stripe' || mockEnabled) && <View style={styles.refundForm}>
               <TextInput style={styles.input} value={refundAmounts[payment.id] ?? (remaining / 100).toFixed(2)} onChangeText={(value) => setRefundAmounts((current) => ({ ...current, [payment.id]: value }))} keyboardType="decimal-pad" placeholder="Amount (£)" />
-              <TextInput style={styles.input} value={refundDestinations[payment.id] ?? 'Original payment method'} onChangeText={(value) => setRefundDestinations((current) => ({ ...current, [payment.id]: value }))} placeholder="Refund destination label" />
-              <TouchableOpacity style={styles.secondaryButton} disabled={requestRefund.isPending || Number(refundAmounts[payment.id] ?? (remaining / 100).toFixed(2)) <= 0 || Number(refundAmounts[payment.id] ?? (remaining / 100).toFixed(2)) * 100 > remaining} onPress={() => requestRefund.mutate(payment)}><Text style={styles.secondaryText}>Request test refund</Text></TouchableOpacity>
+              <Text style={styles.caption}>Refunds return to the original payment method.</Text>
+              <TouchableOpacity style={styles.secondaryButton} disabled={requestRefund.isPending || Number(refundAmounts[payment.id] ?? (remaining / 100).toFixed(2)) <= 0 || Number(refundAmounts[payment.id] ?? (remaining / 100).toFixed(2)) * 100 > remaining} onPress={() => requestRefund.mutate(payment)}><Text style={styles.secondaryText}>Request refund</Text></TouchableOpacity>
             </View>}
           </View>;
         })}
@@ -193,12 +286,11 @@ export default function MyFeeAssignments() {
           {(refundsQuery.data?.requests || []).map((refund: any) => <Text key={refund.id} style={styles.muted}>{money(refund.amount)} · {refund.status} · {refund.destinationLabel}</Text>)}
         </View>}
         {requestRefund.isError ? <Text style={styles.error}>{requestRefund.error.message}</Text> : null}
-        {!mockEnabled && <Text style={styles.caption}>Refund requests are only available in development and test environments.</Text>}
       </View>}
       <Modal visible={Boolean(checkoutRow)} transparent animationType="slide" onRequestClose={() => setCheckoutRow(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Test payment checkout</Text>
+            <Text style={styles.modalTitle}>Test payment simulation</Text>
             <Text style={styles.caption}>Use test labels only. Do not enter real card numbers, bank details, or security codes.</Text>
             {checkoutRow && <Text style={styles.detail}>{checkoutRow.fee?.name || 'Club fee'} · {money(Math.max(0, checkoutRow.amountDue - checkoutRow.amountPaid))}</Text>}
             {methods.length > 0 && <View style={styles.row}>

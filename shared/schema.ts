@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { pgTable, varchar, text, timestamp, integer, json, serial, boolean, index, jsonb, primaryKey, check } from "drizzle-orm/pg-core";
+import { pgTable, varchar, text, timestamp, integer, json, serial, boolean, index, jsonb, primaryKey, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { sql } from 'drizzle-orm';
 
@@ -324,6 +324,41 @@ export const clubs = pgTable("clubs", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Stripe Connect account references only; Stripe securely stores recipient bank details.
+export const clubStripeAccounts = pgTable(
+  "club_stripe_accounts",
+  {
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    chargesEnabled: boolean("charges_enabled").notNull().default(false),
+    payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    detailsSubmitted: boolean("details_submitted").notNull().default(false),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.mode] }),
+    uniqueIndex("IDX_club_stripe_accounts_account").on(table.stripeAccountId),
+    check("club_stripe_accounts_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
+// Stripe Customer IDs are kept separate per mode; payment credentials remain with Stripe.
+export const stripeCustomers = pgTable(
+  "stripe_customers",
+  {
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeCustomerId: varchar("stripe_customer_id").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.mode] }),
+    uniqueIndex("IDX_stripe_customers_customer").on(table.stripeCustomerId),
+    check("stripe_customers_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
 export const clubMemberships = pgTable(
   "club_memberships",
   {
@@ -507,6 +542,8 @@ export type PaymentStatus = z.infer<typeof paymentStatusEnum>;
 // Payment provider type
 export const paymentProviderEnum = z.enum(["stripe", "sumup", "manual"]);
 export type PaymentProvider = z.infer<typeof paymentProviderEnum>;
+export const paymentModeEnum = z.enum(["test", "live"]);
+export type PaymentMode = z.infer<typeof paymentModeEnum>;
 
 // Fee schema - Zod validation
 export const feeSchema = z.object({
@@ -552,6 +589,7 @@ export const paymentSchema = z.object({
   memberFeeAssignmentId: z.string().nullable().optional(),
   amount: z.number().int().positive(),
   provider: paymentProviderEnum,
+  paymentMode: paymentModeEnum.default("test"),
   providerSessionId: z.string(),
   providerPaymentId: z.string().nullable().optional(),
   status: paymentStatusEnum.default("pending"),
@@ -796,6 +834,7 @@ export const payments = pgTable("payments", {
   memberFeeAssignmentId: varchar("member_fee_assignment_id").references(() => memberFeeAssignments.id, { onDelete: "set null" }),
   amount: integer("amount").notNull(), // In pence
   provider: varchar("provider").notNull(), // stripe, sumup, manual
+  paymentMode: varchar("payment_mode").$type<PaymentMode>().notNull().default("test"),
   providerSessionId: varchar("provider_session_id").notNull(),
   providerPaymentId: varchar("provider_payment_id"),
   status: varchar("status").notNull().default("pending"), // pending, succeeded, failed, refunded
@@ -809,6 +848,7 @@ export const payments = pgTable("payments", {
 }, (table) => [
   check("payments_assignment_target_check", sql`(${table.feeAssignmentId} is not null) <> (${table.memberFeeAssignmentId} is not null)`),
   check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
+  check("payments_mode_check", sql`${table.paymentMode} in ('test', 'live')`),
 ]);
 
 export const mockPaymentMethods = pgTable(
@@ -837,6 +877,7 @@ export const refundRequests = pgTable(
     requestedByUserId: varchar("requested_by_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     amount: integer("amount").notNull(),
     destinationLabel: varchar("destination_label").notNull(),
+    providerRefundId: varchar("provider_refund_id"),
     status: varchar("status").notNull().default("pending"),
     handledByUserId: varchar("handled_by_user_id").references(() => users.id, { onDelete: "set null" }),
     decisionNote: text("decision_note"),

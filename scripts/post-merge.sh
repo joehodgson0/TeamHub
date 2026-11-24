@@ -8,7 +8,7 @@ echo "Installing web dependencies..."
 npm ci --include=dev --no-audit --no-fund
 
 echo "Installing mobile dependencies..."
-npm --prefix mobile ci --include=dev --no-audit --no-fund
+pnpm --dir mobile install --frozen-lockfile
 
 echo "Building the application..."
 npm run build

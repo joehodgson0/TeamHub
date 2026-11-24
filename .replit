@@ -51,7 +51,7 @@ author = "agent"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "cd mobile && npx expo start --dev-client --tunnel --clear"
+args = "cd mobile && pnpm exec expo start --dev-client --tunnel --clear"
 
 [workflows.workflow.metadata]
 outputType = "console"

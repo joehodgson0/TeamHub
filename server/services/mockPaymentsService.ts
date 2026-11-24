@@ -203,7 +203,7 @@ export async function requestCoachRefund(input: {
     if (!payment || !payment.memberFeeAssignmentId || payment.paidByUserId !== input.userId) {
       throw new Error("COACH_PAYMENT_NOT_FOUND");
     }
-    if (payment.provider !== "manual" || !["succeeded", "partially_refunded"].includes(payment.status)) {
+    if (!["manual", "stripe"].includes(payment.provider) || !["succeeded", "partially_refunded"].includes(payment.status)) {
       throw new Error("PAYMENT_NOT_REFUNDABLE");
     }
     const [assignment] = await tx.select().from(memberFeeAssignments)

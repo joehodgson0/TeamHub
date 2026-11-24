@@ -5,7 +5,17 @@ import { storage } from "./storage";
 import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, createFeeEnrollmentSchema, roleSelectionSchema, createFeePlanSchema, mockPaymentMethodTypeEnum, updateClubCommissionSchema } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import bcrypt from "bcryptjs";
-import { getPaymentProvider, isPaymentProviderConfigured, getPaymentProviderType } from "./payments";
+import { getStripePublicConfig } from "./stripeClient";
+import {
+  confirmStripeCheckoutSession,
+  confirmStripePaymentIntent,
+  createClubStripeOnboardingLink,
+  createStripeCheckoutForFee,
+  createStripePaymentIntentForFee,
+  getClubStripeAccountStatus,
+  issueStripeRefundRequest,
+} from "./payments/stripe-connect-service";
+import { processStripeWebhook } from "./payments/stripe-webhooks";
 import { buildInstallmentPlan, determineFeeType } from "./services/feeCalculator";
 import { sendReminderForAssignment, runFeeReminderSweepNow } from "./services/feeReminderService";
 import { requestPasswordReset, resetPassword } from "./services/passwordResetService";
@@ -71,6 +81,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     return activeClubId === clubId && user.clubMemberships?.some(
       (membership) => membership.clubId === clubId && membership.roles.includes("clubManager"),
     ) === true;
+  };
+
+  const getAppBaseUrl = (): string => {
+    const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
+    const rawUrl = process.env.APP_URL
+      || (configuredDomain ? `https://${configuredDomain}` : null)
+      || (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : null);
+    if (!rawUrl) throw new Error("APP_URL_NOT_CONFIGURED");
+    const url = new URL(rawUrl);
+    if (url.protocol !== "https:" && url.hostname !== "localhost") {
+      throw new Error("APP_URL_MUST_USE_HTTPS");
+    }
+    return url.origin;
+  };
+
+  const paymentErrorStatus = (error: unknown): number => {
+    const code = error instanceof Error ? error.message : "";
+    if (code === "FEE_ASSIGNMENT_ACCESS_DENIED") return 403;
+    if (code === "FEE_ASSIGNMENT_NOT_FOUND" || code === "FEE_NOT_FOUND" || code === "CLUB_NOT_FOUND" || code === "PAYMENT_NOT_FOUND") return 404;
+    if (code === "PAYMENT_ALREADY_IN_PROGRESS" || code === "CLUB_PAYOUTS_NOT_CONFIGURED" || code === "CLUB_PAYOUTS_NOT_READY") return 409;
+    if (code === "STRIPE_PAYMENTS_DISABLED" || code === "STRIPE_CHECKOUT_NOT_READY" || code === "STRIPE_WEBHOOK_NOT_CONFIGURED") return 503;
+    if (code === "PAYMENT_MODE_MISMATCH") return 409;
+    if (code.startsWith("STRIPE_")) return 503;
+    if (code === "APP_URL_NOT_CONFIGURED" || code === "APP_URL_MUST_USE_HTTPS") return 503;
+    return 400;
   };
 
   const createDependentRequestSchema = z.object({
@@ -2728,107 +2763,181 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ============================================
-  // Payment Routes (Parents)
+  // Stripe payment and Connect routes
   // ============================================
 
-  // POST /api/payments/checkout - Create a checkout session for a fee assignment
+  app.get("/api/payments/config", async (_req, res) => {
+    res.json(await getStripePublicConfig());
+  });
+
   app.post("/api/payments/checkout", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = z.object({
+      assignmentKind: z.enum(["player", "member"]).optional(),
+      assignmentType: z.enum(["player", "member"]).optional(),
+      assignmentId: z.string().optional(),
+      feeAssignmentId: z.string().optional(),
+      saveForLater: z.boolean().optional().default(false),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid checkout request" });
+    const assignmentKind = parsed.data.assignmentKind || parsed.data.assignmentType || (parsed.data.feeAssignmentId ? "player" : undefined);
+    const assignmentId = parsed.data.assignmentId || parsed.data.feeAssignmentId;
+    if (!assignmentKind || !assignmentId) {
+      return res.status(400).json({ success: false, error: "Fee assignment is required" });
+    }
+
     try {
-      const userId = getUserIdFromSession(req);
-      if (!userId) {
-        return res.status(401).json({ success: false, error: "Unauthorized" });
-      }
-
-      // Check if payment provider is configured
-      if (!isPaymentProviderConfigured()) {
-        return res.status(503).json({ 
-          success: false, 
-          error: "Payment system not configured. Please contact administrator." 
-        });
-      }
-
-      const { feeAssignmentId } = req.body;
-      if (!feeAssignmentId) {
-        return res.status(400).json({ success: false, error: "Fee assignment ID required" });
-      }
-
-      // Get the fee assignment
-      const assignment = await storage.getFeeAssignment(feeAssignmentId);
-      if (!assignment) {
-        return res.status(404).json({ success: false, error: "Fee assignment not found" });
-      }
-
-      // Check if already paid
-      if (assignment.status === "paid") {
-        return res.status(400).json({ success: false, error: "This fee has already been paid" });
-      }
-
-      // Verify the user is the parent of this player
-      const player = await storage.getPlayer(assignment.playerId);
-      if (!player || !(await storage.isPlayerGuardian(player.id, userId))) {
-        return res.status(403).json({ success: false, error: "You can only pay fees for your own children" });
-      }
-
-      // Get user email
-      const user = await storage.getUser(userId);
-      if (!user || !user.email) {
-        return res.status(400).json({ success: false, error: "User email required for payment" });
-      }
-
-      // Get the fee details
-      const fee = await storage.getFee(assignment.feeId);
-      if (!fee) {
-        return res.status(404).json({ success: false, error: "Fee not found" });
-      }
-
-      // Calculate amount to pay (remaining balance)
-      const amountToPay = assignment.amountDue - assignment.amountPaid;
-      if (amountToPay <= 0) {
-        return res.status(400).json({ success: false, error: "No amount due" });
-      }
-
-      // Build URLs
-      const baseUrl = `${req.protocol}://${req.get("host")}`;
-      const successUrl = `${baseUrl}/payment-success?session_id={CHECKOUT_SESSION_ID}`;
-      const cancelUrl = `${baseUrl}/payments`;
-
-      // Create checkout session using payment provider adapter
-      const paymentProvider = getPaymentProvider();
-      const checkoutResult = await paymentProvider.createCheckoutSession({
-        amount: amountToPay,
-        currency: fee.currency || "gbp",
-        description: `${fee.name} - ${player.name}`,
-        customerEmail: user.email,
-        metadata: {
-          feeAssignmentId: assignment.id,
-          feeId: fee.id,
-          playerId: player.id,
-          userId: userId,
-        },
-        successUrl,
-        cancelUrl,
+      const baseUrl = getAppBaseUrl();
+      const checkout = await createStripeCheckoutForFee({
+        userId,
+        assignmentKind,
+        assignmentId,
+        saveForLater: parsed.data.saveForLater,
+        successUrl: `${baseUrl}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${baseUrl}/fees?payment=cancelled`,
       });
-
-      // Create pending payment record
-      const paymentId = `pay_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-      await storage.createPayment({
-        id: paymentId,
-        feeAssignmentId: assignment.id,
-        amount: amountToPay,
-        provider: getPaymentProviderType(),
-        providerSessionId: checkoutResult.sessionId,
-        status: "pending",
-        paidByUserId: userId,
-      });
-
-      res.json({ 
-        success: true, 
-        checkoutUrl: checkoutResult.checkoutUrl,
-        sessionId: checkoutResult.sessionId 
-      });
+      res.json({ success: true, ...checkout });
     } catch (error) {
-      console.error("Create checkout error:", error);
-      res.status(500).json({ success: false, error: "Failed to create checkout session" });
+      const code = error instanceof Error ? error.message : "STRIPE_CHECKOUT_FAILED";
+      console.error("Create Stripe Checkout failed:", code);
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "CLUB_PAYOUTS_NOT_CONFIGURED"
+          ? "This club has not finished setting up payouts."
+          : code === "CLUB_PAYOUTS_NOT_READY"
+            ? "This club’s Stripe payout setup is still being verified."
+            : code === "PAYMENT_ALREADY_IN_PROGRESS"
+              ? "A payment is already in progress for this fee."
+              : code.startsWith("FEE_")
+                ? "This fee cannot be paid with the current account."
+                : "Stripe checkout is not ready. Please try again later.",
+      });
+    }
+  });
+
+  app.post("/api/payments/intent", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = z.object({
+      assignmentKind: z.enum(["player", "member"]),
+      assignmentId: z.string().min(1),
+      saveForLater: z.boolean().default(false),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid payment request" });
+    try {
+      const intent = await createStripePaymentIntentForFee({
+        userId,
+        assignmentKind: parsed.data.assignmentKind,
+        assignmentId: parsed.data.assignmentId,
+        saveForLater: parsed.data.saveForLater,
+      });
+      res.json({ success: true, ...intent });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_PAYMENT_FAILED";
+      console.error("Create Stripe PaymentIntent failed:", code);
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "CLUB_PAYOUTS_NOT_CONFIGURED"
+          ? "This club has not finished setting up payouts."
+          : code === "CLUB_PAYOUTS_NOT_READY"
+            ? "This club’s Stripe payout setup is still being verified."
+            : code === "PAYMENT_ALREADY_IN_PROGRESS"
+              ? "A payment is already in progress for this fee."
+              : code.startsWith("FEE_")
+                ? "This fee cannot be paid with the current account."
+                : "Stripe checkout is not ready. Please try again later.",
+      });
+    }
+  });
+
+  app.post("/api/payments/confirm-intent", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = z.object({
+      paymentId: z.string().min(1),
+      paymentIntentId: z.string().min(1),
+    }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid payment confirmation" });
+    try {
+      const payment = await confirmStripePaymentIntent({ ...parsed.data, userId });
+      res.json({ success: true, payment });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "PAYMENT_CONFIRMATION_FAILED";
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "PAYMENT_NOT_SUCCEEDED"
+          ? "The payment has not completed yet."
+          : "Could not confirm this payment.",
+      });
+    }
+  });
+
+  app.post("/api/payments/confirm-checkout", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = z.object({ sessionId: z.string().min(1) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid payment confirmation" });
+    try {
+      const payment = await confirmStripeCheckoutSession({ ...parsed.data, userId });
+      res.json({ success: true, payment });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "PAYMENT_CONFIRMATION_FAILED";
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "PAYMENT_NOT_SUCCEEDED"
+          ? "The payment has not completed yet."
+          : "Could not confirm this payment.",
+      });
+    }
+  });
+
+  app.get("/api/club-manager/fees/:clubId/payment-account", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "Club access denied" });
+    }
+    try {
+      const account = await getClubStripeAccountStatus(req.params.clubId);
+      res.json({ success: true, account });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_ACCOUNT_STATUS_FAILED";
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "STRIPE_PAYMENTS_DISABLED"
+          ? "Stripe payouts are not enabled in this environment."
+          : "Could not load Stripe payout setup.",
+      });
+    }
+  });
+
+  app.post("/api/club-manager/fees/:clubId/payment-account/onboarding", async (req: any, res) => {
+    const userId = getUserIdFromSession(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    if (!await canManageClub(userId, req.params.clubId)) {
+      return res.status(403).json({ success: false, error: "Club access denied" });
+    }
+    try {
+      const user = await storage.getUser(userId);
+      if (!user?.email) return res.status(400).json({ success: false, error: "Manager email is required" });
+      const baseUrl = getAppBaseUrl();
+      const clubId = encodeURIComponent(req.params.clubId);
+      const link = await createClubStripeOnboardingLink({
+        clubId: req.params.clubId,
+        managerEmail: user.email,
+        returnUrl: `${baseUrl}/fees?connect=return&club=${clubId}`,
+        refreshUrl: `${baseUrl}/fees?connect=refresh&club=${clubId}`,
+      });
+      res.json({ success: true, ...link });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_ONBOARDING_FAILED";
+      res.status(paymentErrorStatus(error)).json({
+        success: false,
+        error: code === "STRIPE_PAYMENTS_DISABLED"
+          ? "Stripe payouts are not enabled in this environment."
+          : "Could not start Stripe payout setup.",
+      });
     }
   });
 
@@ -2891,88 +3000,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Webhook Routes (Payment Provider Callbacks)
   // ============================================
 
-  // POST /api/webhooks/stripe - Handle Stripe webhook events
-  // Note: This route needs raw body - must be registered before body parsers in index.ts
   app.post("/api/webhooks/stripe", async (req: any, res) => {
     try {
       const signature = req.headers["stripe-signature"];
-      if (!signature) {
-        return res.status(400).json({ error: "Missing stripe-signature header" });
-      }
-
-      // Get raw body - Express should provide this if configured correctly
+      if (!signature) return res.status(400).json({ error: "Missing stripe-signature header" });
+      const normalizedSignature = Array.isArray(signature) ? signature[0] : signature;
       const rawBody = req.rawBody || req.body;
-      if (!rawBody) {
-        return res.status(400).json({ error: "Missing request body" });
+      if (!Buffer.isBuffer(rawBody)) {
+        return res.status(400).json({ error: "Stripe webhook requires the raw request body" });
       }
-
-      // Parse webhook using payment provider
-      const paymentProvider = getPaymentProvider();
-      const event = await paymentProvider.parseWebhook(rawBody, signature);
-
-      console.log(`Received webhook event: ${event.type}`, event.metadata);
-
-      // Find the payment by session ID
-      const payment = await storage.getPaymentByProviderSessionId(event.sessionId);
-      if (!payment) {
-        console.log(`Payment not found for session: ${event.sessionId}`);
-        // Return 200 to acknowledge receipt (Stripe will retry otherwise)
-        return res.json({ received: true, message: "Payment not found" });
-      }
-
-      if (event.type === "payment.succeeded") {
-        // Update payment status
-        await storage.updatePayment(payment.id, {
-          status: "succeeded",
-          providerPaymentId: event.paymentId || null,
-          receiptUrl: event.receiptUrl || null,
-        });
-
-        // Update fee assignment
-        const assignment = payment.feeAssignmentId
-          ? await storage.getFeeAssignment(payment.feeAssignmentId)
-          : undefined;
-        if (assignment) {
-          const newAmountPaid = assignment.amountPaid + payment.amount;
-          const newStatus = newAmountPaid >= assignment.amountDue ? "paid" : "partial";
-
-          await storage.updateFeeAssignment(assignment.id, {
-            amountPaid: newAmountPaid,
-            status: newStatus,
-            paidAt: newStatus === "paid" ? new Date() : null,
-          });
-        }
-
-        console.log(`Payment ${payment.id} succeeded`);
-      } else if (event.type === "payment.failed") {
-        await storage.updatePayment(payment.id, {
-          status: "failed",
-        });
-        console.log(`Payment ${payment.id} failed`);
-      } else if (event.type === "payment.refunded") {
-        await storage.updatePayment(payment.id, {
-          status: "refunded",
-        });
-
-        // Update fee assignment back to pending
-        const assignment = payment.feeAssignmentId
-          ? await storage.getFeeAssignment(payment.feeAssignmentId)
-          : undefined;
-        if (assignment) {
-          const newAmountPaid = Math.max(0, assignment.amountPaid - event.amount);
-          await storage.updateFeeAssignment(assignment.id, {
-            amountPaid: newAmountPaid,
-            status: newAmountPaid > 0 ? "partial" : "pending",
-            paidAt: null,
-          });
-        }
-        console.log(`Payment ${payment.id} refunded`);
-      }
-
-      res.json({ received: true });
-    } catch (error: any) {
-      console.error("Webhook error:", error.message);
-      res.status(400).json({ error: error.message });
+      const result = await processStripeWebhook(rawBody, normalizedSignature);
+      res.json(result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_WEBHOOK_FAILED";
+      console.error("Stripe webhook processing failed:", code);
+      const status = code.includes("signature") || code.includes("WEBHOOK_MODE_MISMATCH") ? 400 : 500;
+      res.status(status).json({ error: "Stripe webhook processing failed" });
     }
   });
 
@@ -3301,27 +3344,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const userId = getUserIdFromSession(req);
     const user = userId ? await storage.getUser(userId) : undefined;
     if (!userId || !user) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated refunds are unavailable" });
     if (!user.activeClubId || !user.roles.includes("coach")) {
       return res.status(403).json({ success: false, error: "Only coaches can request a refund" });
     }
     const parsed = z.object({
       paymentId: z.string().min(1),
       amount: z.number().int().positive(),
-      destinationLabel: z.string().trim().min(1).max(80),
     }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ success: false, error: "Enter a refund amount and a test destination label" });
+    if (!parsed.success) return res.status(400).json({ success: false, error: "Enter a valid refund amount" });
     try {
       const request = await requestCoachRefund({
         userId,
         activeClubId: user.activeClubId,
         ...parsed.data,
+        destinationLabel: "Original payment method",
       });
       res.status(201).json({ success: true, request });
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       const status = code === "COACH_PAYMENT_NOT_FOUND" ? 404 : code.includes("CLUB_ACCESS") ? 403 : 400;
-      res.status(status).json({ success: false, error: code || "Could not submit refund request" });
+      res.status(status).json({
+        success: false,
+        error: code === "PAYMENT_NOT_REFUNDABLE" ? "This payment cannot be refunded."
+          : code === "REFUND_EXCEEDS_REMAINING" ? "The refund exceeds the amount still refundable."
+            : "Could not submit refund request.",
+      });
     }
   });
 
@@ -3346,13 +3393,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (!await canManageClub(userId, user.activeClubId)) {
       return res.status(403).json({ success: false, error: "ClubManager access required" });
     }
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated refunds are unavailable" });
     const parsed = z.object({
       decision: z.enum(["issue", "reject"]),
       note: z.string().trim().max(500).optional(),
     }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ success: false, error: "Choose whether to issue or reject the refund" });
     try {
+      if (parsed.data.decision === "issue") {
+        const [refundRequest] = await getClubRefundRequests(user.activeClubId)
+          .then((requests) => requests.filter((item) => item.id === req.params.id));
+        if (!refundRequest) return res.status(404).json({ success: false, error: "Refund request not found" });
+        const payment = await storage.getPayment(refundRequest.paymentId);
+        if (payment?.provider === "stripe") {
+          const request = await issueStripeRefundRequest({
+            requestId: req.params.id,
+            managerId: userId,
+            activeClubId: user.activeClubId,
+            note: parsed.data.note,
+          });
+          return res.status(request?.status === "approved" ? 202 : 200).json({ success: true, request });
+        }
+        if (process.env.NODE_ENV === "production") {
+          return res.status(400).json({ success: false, error: "Only real Stripe payments can be refunded in production." });
+        }
+      }
       const request = await decideCoachRefund({
         requestId: req.params.id,
         managerId: userId,
@@ -3363,7 +3427,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
       const status = code === "REFUND_NOT_FOUND" ? 404 : code.includes("ACCESS") ? 403 : 400;
-      res.status(status).json({ success: false, error: code || "Could not review refund" });
+      res.status(status).json({
+        success: false,
+        error: code === "PAYMENT_MODE_MISMATCH" ? "This refund belongs to a different Stripe environment."
+          : code === "REFUND_EXCEEDS_REMAINING" ? "The refund exceeds the amount still refundable."
+            : code === "REFUND_ALREADY_DECIDED" ? "This refund request has already been handled."
+              : code === "STRIPE_REFUND_FAILED" ? "Stripe could not issue the refund. The request remains open."
+                : "Could not review refund.",
+      });
     }
   });
 

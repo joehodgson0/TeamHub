@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation, useSearch } from "wouter";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/queryClient";
 import { CheckCircle2, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,13 +14,25 @@ export default function PaymentSuccess() {
   // Parse query params
   const params = new URLSearchParams(searchString);
   const sessionId = params.get("session_id");
+  const confirmation = useQuery({
+    queryKey: ["/api/payments/confirm-checkout", sessionId],
+    enabled: Boolean(sessionId),
+    retry: 2,
+    queryFn: async () => {
+      const response = await apiRequest("POST", "/api/payments/confirm-checkout", { sessionId });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Payment confirmation is pending.");
+      return result;
+    },
+  });
 
   // Invalidate payment-related queries to refresh data
   useEffect(() => {
+    if (!confirmation.isSuccess) return;
     queryClient.invalidateQueries({ queryKey: ["/api/payments/outstanding"] });
     queryClient.invalidateQueries({ queryKey: ["/api/payments/history"] });
     queryClient.invalidateQueries({ queryKey: ["/api/fees"] });
-  }, [queryClient]);
+  }, [queryClient, confirmation.isSuccess]);
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center">
@@ -28,15 +41,16 @@ export default function PaymentSuccess() {
           <div className="mx-auto mb-4 w-16 h-16 rounded-full bg-green-100 flex items-center justify-center">
             <CheckCircle2 className="h-10 w-10 text-green-600" />
           </div>
-          <CardTitle className="text-2xl">Payment Successful!</CardTitle>
+          <CardTitle className="text-2xl">{confirmation.isSuccess ? "Payment Successful!" : "Confirming your payment"}</CardTitle>
           <CardDescription>
-            Thank you for your payment. A receipt has been sent to your email.
+            {confirmation.isSuccess
+              ? "Thank you for your payment. Stripe will send your receipt."
+              : "Stripe is checking the payment status. This page will update when it is confirmed."}
           </CardDescription>
         </CardHeader>
         <CardContent className="text-center space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Your payment has been processed successfully. The fee status will be updated shortly.
-          </p>
+          {confirmation.isError && <p role="alert" className="text-sm text-destructive">{confirmation.error.message}</p>}
+          {!sessionId && <p className="text-sm text-muted-foreground">No payment reference was returned.</p>}
           {sessionId && (
             <p className="text-xs text-muted-foreground font-mono">
               Reference: {sessionId.slice(0, 20)}...
@@ -47,6 +61,7 @@ export default function PaymentSuccess() {
           <Button 
             className="w-full" 
             onClick={() => setLocation("/payments")}
+            disabled={!confirmation.isSuccess}
           >
             View Payment History
             <ArrowRight className="h-4 w-4 ml-2" />
