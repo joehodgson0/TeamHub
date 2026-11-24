@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import Stripe from "stripe";
 import {
   clubStripeAccounts,
@@ -13,7 +13,18 @@ import {
 } from "@shared/schema";
 import { db } from "../db";
 import { storage } from "../storage";
-import { getConfiguredStripeMode, getStripeCredentials, getUncachableStripeClient } from "../stripeClient";
+import {
+  getConfiguredStripeMode,
+  getStripeCredentials,
+  getUncachableStripeClient,
+  isManagedStripeWebhookReady,
+} from "../stripeClient";
+import {
+  calculateCommission,
+  calculateRefundLedger,
+  isAuthorizedFeePayer,
+  shouldFinalizePayment,
+} from "./payment-rules";
 
 type AssignmentKind = "player" | "member";
 type PayableAssignment = {
@@ -27,17 +38,6 @@ type PayableAssignment = {
   playerName?: string;
 };
 
-export function calculateCommission(amount: number, commissionBps: number) {
-  const platformFeeAmount = Math.min(
-    amount,
-    Math.max(0, Math.round((amount * commissionBps) / 10_000)),
-  );
-  return {
-    platformFeeAmount,
-    clubNetAmount: amount - platformFeeAmount,
-  };
-}
-
 async function loadPayableAssignment(
   userId: string,
   kind: AssignmentKind,
@@ -47,7 +47,12 @@ async function loadPayableAssignment(
     const assignment = await storage.getFeeAssignment(assignmentId);
     if (!assignment) throw new Error("FEE_ASSIGNMENT_NOT_FOUND");
     const player = await storage.getPlayer(assignment.playerId);
-    if (!player || !(await storage.isPlayerGuardian(player.id, userId))) {
+    const isGuardian = player ? await storage.isPlayerGuardian(player.id, userId) : false;
+    if (!player || !isAuthorizedFeePayer({
+      kind,
+      requestedUserId: userId,
+      isGuardian,
+    })) {
       throw new Error("FEE_ASSIGNMENT_ACCESS_DENIED");
     }
     const fee = await storage.getFee(assignment.feeId);
@@ -69,7 +74,11 @@ async function loadPayableAssignment(
   const [assignment] = await db.select().from(memberFeeAssignments)
     .where(eq(memberFeeAssignments.id, assignmentId));
   if (!assignment) throw new Error("FEE_ASSIGNMENT_NOT_FOUND");
-  if (assignment.userId !== userId) throw new Error("FEE_ASSIGNMENT_ACCESS_DENIED");
+  if (!isAuthorizedFeePayer({
+    kind,
+    requestedUserId: userId,
+    assignmentOwnerUserId: assignment.userId,
+  })) throw new Error("FEE_ASSIGNMENT_ACCESS_DENIED");
   const [fee] = await db.select().from(fees).where(eq(fees.id, assignment.feeId));
   if (!fee) throw new Error("FEE_NOT_FOUND");
   if (assignment.status === "cancelled") throw new Error("FEE_ASSIGNMENT_CANCELLED");
@@ -162,19 +171,22 @@ async function createPendingPayment(input: {
     input.commissionBps,
   );
 
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     await tx.execute(sql`
       select pg_advisory_xact_lock(hashtext(${
         `stripe-payment:${input.mode}:${input.assignment.kind}:${input.assignment.id}`
       }))
     `);
-    const [pending] = await tx.select({ id: payments.id }).from(payments).where(and(
+    const [pending] = await tx.select().from(payments).where(and(
       targetCondition,
       eq(payments.provider, "stripe"),
       eq(payments.paymentMode, input.mode),
       eq(payments.status, "pending"),
     )).limit(1);
-    if (pending) throw new Error("PAYMENT_ALREADY_IN_PROGRESS");
+    if (pending) {
+      if (pending.amount !== input.amount) throw new Error("PAYMENT_ALREADY_IN_PROGRESS");
+      return pending;
+    }
 
     const [payment] = await tx.insert(payments).values({
       id,
@@ -215,92 +227,17 @@ function getModeOrThrow(): PaymentMode {
   return mode;
 }
 
+function getConnectAccountCountry(): string {
+  const country = (process.env.STRIPE_CONNECT_ACCOUNT_COUNTRY || "GB").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) throw new Error("INVALID_CONNECT_ACCOUNT_COUNTRY");
+  return country;
+}
+
 function getRequiredPublicConfig(credentials: Awaited<ReturnType<typeof getStripeCredentials>>) {
-  if (!credentials.publishableKey || !credentials.webhookSecret) {
+  if (!credentials.publishableKey || !isManagedStripeWebhookReady()) {
     throw new Error("STRIPE_CHECKOUT_NOT_READY");
   }
   return credentials.publishableKey;
-}
-
-export async function createStripeCheckoutForFee(input: {
-  userId: string;
-  assignmentKind: AssignmentKind;
-  assignmentId: string;
-  saveForLater: boolean;
-  successUrl: string;
-  cancelUrl: string;
-}) {
-  const mode = getModeOrThrow();
-  const credentials = await getStripeCredentials();
-  getRequiredPublicConfig(credentials);
-  const stripe = new Stripe(credentials.secretKey);
-  const assignment = await loadPayableAssignment(input.userId, input.assignmentKind, input.assignmentId);
-  const amount = assignment.amountDue - assignment.amountPaid;
-  if (amount <= 0) throw new Error("NO_AMOUNT_DUE");
-  const destinationAccountId = await requireReadyDestinationAccount(stripe, assignment.clubId, mode);
-  const club = await storage.getClub(assignment.clubId);
-  if (!club) throw new Error("CLUB_NOT_FOUND");
-  const payer = await storage.getUser(input.userId);
-  if (!payer?.email) throw new Error("USER_EMAIL_REQUIRED");
-  const customerId = input.saveForLater
-    ? await createOrGetStripeCustomer(stripe, input.userId, mode)
-    : undefined;
-
-  const payment = await createPendingPayment({
-    userId: input.userId,
-    assignment,
-    mode,
-    amount,
-    commissionBps: club.platformFeeBps || 0,
-  });
-  const metadata = paymentMetadata({
-    paymentId: payment.id,
-    assignment,
-    userId: input.userId,
-  });
-  const { platformFeeAmount } = calculateCommission(amount, club.platformFeeBps || 0);
-
-  try {
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      customer: customerId,
-      customer_email: customerId ? undefined : payer.email,
-      client_reference_id: payment.id,
-      line_items: [{
-        price_data: {
-          currency: assignment.fee.currency.toLowerCase(),
-          unit_amount: amount,
-          product_data: {
-            name: assignment.fee.name,
-            description: assignment.playerName
-              ? `${club.name} · ${assignment.playerName}`
-              : club.name,
-          },
-        },
-        quantity: 1,
-      }],
-      payment_intent_data: {
-        ...(platformFeeAmount > 0 ? { application_fee_amount: platformFeeAmount } : {}),
-        transfer_data: { destination: destinationAccountId },
-        ...(input.saveForLater ? { setup_future_usage: "off_session" as const } : {}),
-        metadata,
-      },
-      metadata,
-      success_url: input.successUrl,
-      cancel_url: input.cancelUrl,
-    }, {
-      idempotencyKey: `teamhub-checkout-${payment.id}`,
-    });
-
-    if (!session.url) throw new Error("STRIPE_CHECKOUT_URL_MISSING");
-    await db.update(payments).set({
-      providerSessionId: session.id,
-    }).where(eq(payments.id, payment.id));
-    return { paymentId: payment.id, sessionId: session.id, checkoutUrl: session.url, mode };
-  } catch (error) {
-    await db.update(payments).set({ status: "failed" }).where(eq(payments.id, payment.id));
-    throw error;
-  }
 }
 
 export async function createStripePaymentIntentForFee(input: {
@@ -319,7 +256,7 @@ export async function createStripePaymentIntentForFee(input: {
   const destinationAccountId = await requireReadyDestinationAccount(stripe, assignment.clubId, mode);
   const club = await storage.getClub(assignment.clubId);
   if (!club) throw new Error("CLUB_NOT_FOUND");
-  const payment = await createPendingPayment({
+  let payment = await createPendingPayment({
     userId: input.userId,
     assignment,
     mode,
@@ -335,26 +272,70 @@ export async function createStripePaymentIntentForFee(input: {
   const { platformFeeAmount } = calculateCommission(amount, club.platformFeeBps || 0);
 
   try {
-    const intent = await stripe.paymentIntents.create({
-      amount,
-      currency: assignment.fee.currency.toLowerCase(),
-      customer: customerId,
-      receipt_email: (await storage.getUser(input.userId))?.email,
-      payment_method_types: ["card"],
-      ...(input.saveForLater ? { setup_future_usage: "off_session" as const } : {}),
-      ...(platformFeeAmount > 0 ? { application_fee_amount: platformFeeAmount } : {}),
-      transfer_data: { destination: destinationAccountId },
-      description: `${assignment.fee.name} · ${club.name}`,
-      metadata,
-    }, {
-      idempotencyKey: `teamhub-payment-${payment.id}`,
-    });
+    let intent: Stripe.PaymentIntent | undefined;
+    if (payment.providerSessionId.startsWith("cs_")) {
+      throw new Error("PAYMENT_ALREADY_IN_PROGRESS");
+    }
+    if (payment.providerSessionId.startsWith("pi_")) {
+      intent = await stripe.paymentIntents.retrieve(payment.providerSessionId);
+      if (intent.status === "succeeded") {
+        await finalizeStripePayment({ paymentId: payment.id, providerPaymentId: intent.id });
+        throw new Error("FEE_ALREADY_PAID");
+      }
+      if (intent.status === "canceled") {
+        await db.update(payments).set({ status: "failed" }).where(eq(payments.id, payment.id));
+        payment = await createPendingPayment({
+          userId: input.userId,
+          assignment,
+          mode,
+          amount,
+          commissionBps: club.platformFeeBps || 0,
+        });
+      } else if (!["requires_payment_method", "requires_confirmation", "requires_action"].includes(intent.status)) {
+        throw new Error("PAYMENT_ALREADY_IN_PROGRESS");
+      } else {
+        intent = await stripe.paymentIntents.update(intent.id, {
+          setup_future_usage: input.saveForLater ? "off_session" : "",
+        });
+      }
+    }
+    if (!intent) {
+      intent = await stripe.paymentIntents.create({
+        amount,
+        currency: assignment.fee.currency.toLowerCase(),
+        customer: customerId,
+        receipt_email: (await storage.getUser(input.userId))?.email,
+        payment_method_types: ["card"],
+        ...(input.saveForLater ? { setup_future_usage: "off_session" as const } : {}),
+        ...(platformFeeAmount > 0 ? { application_fee_amount: platformFeeAmount } : {}),
+        transfer_data: { destination: destinationAccountId },
+        description: `${assignment.fee.name} · ${club.name}`,
+        metadata,
+      }, {
+        idempotencyKey: `teamhub-payment-${payment.id}`,
+      });
+    }
+    if (!intent) throw new Error("STRIPE_PAYMENT_INTENT_MISSING");
     if (!intent.client_secret) throw new Error("STRIPE_PAYMENT_INTENT_SECRET_MISSING");
 
     const ephemeralKey = await stripe.ephemeralKeys.create(
       { customer: customerId },
       { apiVersion: Stripe.API_VERSION },
     );
+    const customerSession = await stripe.customerSessions.create({
+      customer: customerId,
+      components: {
+        payment_element: {
+          enabled: true,
+          features: {
+            payment_method_redisplay: "enabled",
+            payment_method_redisplay_limit: 3,
+            payment_method_remove: "enabled",
+            payment_method_allow_redisplay_filters: ["always", "limited"],
+          },
+        },
+      },
+    });
     await db.update(payments).set({
       providerSessionId: intent.id,
       providerPaymentId: intent.id,
@@ -366,13 +347,16 @@ export async function createStripePaymentIntentForFee(input: {
       paymentIntentClientSecret: intent.client_secret,
       customerId,
       customerEphemeralKeySecret: ephemeralKey.secret,
+      customerSessionClientSecret: customerSession.client_secret,
       publishableKey,
       mode,
       amount,
       currency: assignment.fee.currency.toUpperCase(),
     };
   } catch (error) {
-    await db.update(payments).set({ status: "failed" }).where(eq(payments.id, payment.id));
+    if (payment.providerSessionId.startsWith("pending:")) {
+      await db.update(payments).set({ status: "failed" }).where(eq(payments.id, payment.id));
+    }
     throw error;
   }
 }
@@ -434,7 +418,7 @@ export async function createClubStripeOnboardingLink(input: {
   if (!stored) {
     const account = await stripe.accounts.create({
       type: "express",
-      country: "GB",
+      country: getConnectAccountCountry(),
       email: input.managerEmail,
       capabilities: {
         card_payments: { requested: true },
@@ -486,11 +470,11 @@ export async function finalizeStripePayment(input: {
   providerPaymentId: string;
   receiptUrl?: string | null;
 }) {
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     await tx.execute(sql`select id from payments where id = ${input.paymentId} for update`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, input.paymentId));
     if (!payment || payment.provider !== "stripe") return null;
-    if (payment.status === "succeeded") return payment;
+    if (!shouldFinalizePayment(payment.status)) return payment;
 
     await tx.update(payments).set({
       status: "succeeded",
@@ -536,36 +520,39 @@ export async function applyStripeRefundTotal(input: {
 }) {
   const [payment] = await db.select().from(payments).where(and(
     eq(payments.provider, "stripe"),
-    eq(payments.providerSessionId, input.paymentIntentId),
+    or(
+      eq(payments.providerSessionId, input.paymentIntentId),
+      eq(payments.providerPaymentId, input.paymentIntentId),
+    ),
   ));
   if (!payment) return null;
 
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     await tx.execute(sql`select id from payments where id = ${payment.id} for update`);
     const [current] = await tx.select().from(payments).where(eq(payments.id, payment.id));
     if (!current) return null;
-    const refundedAmount = Math.min(current.amount, Math.max(0, input.refundedAmount));
-    const refundDelta = refundedAmount - current.refundedAmount;
-    if (refundDelta <= 0) return current;
+    const refundLedger = calculateRefundLedger({
+      amount: current.amount,
+      previousRefundedAmount: current.refundedAmount,
+      refundedAmount: input.refundedAmount,
+      commissionBps: current.commissionBps,
+      currentPlatformFeeAmount: current.platformFeeAmount,
+      currentClubNetAmount: current.clubNetAmount,
+    });
+    if (!refundLedger) return current;
 
-    const originalCommission = Math.round((current.amount * current.commissionBps) / 10_000);
-    const remainingCommission = Math.max(
-      0,
-      originalCommission - Math.round((originalCommission * refundedAmount) / current.amount),
-    );
-    const commissionReturned = Math.max(0, current.platformFeeAmount - remainingCommission);
     await tx.update(payments).set({
-      refundedAmount,
-      status: refundedAmount >= current.amount ? "refunded" : "partially_refunded",
-      platformFeeAmount: remainingCommission,
-      clubNetAmount: Math.max(0, current.clubNetAmount - refundDelta + commissionReturned),
+      refundedAmount: refundLedger.refundedAmount,
+      status: refundLedger.status,
+      platformFeeAmount: refundLedger.platformFeeAmount,
+      clubNetAmount: refundLedger.clubNetAmount,
     }).where(eq(payments.id, current.id));
 
     if (current.feeAssignmentId) {
       await tx.execute(sql`select id from fee_assignments where id = ${current.feeAssignmentId} for update`);
       const [assignment] = await tx.select().from(feeAssignments).where(eq(feeAssignments.id, current.feeAssignmentId));
       if (assignment) {
-        const amountPaid = Math.max(0, assignment.amountPaid - refundDelta);
+        const amountPaid = Math.max(0, assignment.amountPaid - refundLedger.refundDelta);
         await tx.update(feeAssignments).set({
           amountPaid,
           status: assignment.status === "cancelled"
@@ -578,7 +565,7 @@ export async function applyStripeRefundTotal(input: {
       await tx.execute(sql`select id from member_fee_assignments where id = ${current.memberFeeAssignmentId} for update`);
       const [assignment] = await tx.select().from(memberFeeAssignments).where(eq(memberFeeAssignments.id, current.memberFeeAssignmentId));
       if (assignment) {
-        const amountPaid = Math.max(0, assignment.amountPaid - refundDelta);
+        const amountPaid = Math.max(0, assignment.amountPaid - refundLedger.refundDelta);
         await tx.update(memberFeeAssignments).set({
           amountPaid,
           status: assignment.status === "cancelled"
@@ -629,7 +616,7 @@ export async function confirmStripePaymentIntent(input: {
   const finalized = await finalizeStripePayment({
     paymentId: payment.id,
     providerPaymentId: intent.id,
-    receiptUrl: charge && !charge.deleted ? charge.receipt_url : null,
+    receiptUrl: charge ? charge.receipt_url : null,
   });
   return finalized;
 }
@@ -659,11 +646,12 @@ export async function confirmStripeCheckoutSession(input: {
   const expandedIntent = typeof intent === "object" ? intent : await stripe.paymentIntents.retrieve(intentId, {
     expand: ["latest_charge"],
   });
+  if (!expandedIntent) throw new Error("PAYMENT_INTENT_MISSING");
   const charge = typeof expandedIntent.latest_charge === "object" ? expandedIntent.latest_charge : null;
   return finalizeStripePayment({
     paymentId: payment.id,
     providerPaymentId: intentId,
-    receiptUrl: charge && !charge.deleted ? charge.receipt_url : null,
+    receiptUrl: charge ? charge.receipt_url : null,
   });
 }
 
@@ -679,7 +667,12 @@ export async function issueStripeRefundRequest(input: {
   if (request.status !== "pending" && request.status !== "approved") throw new Error("REFUND_ALREADY_DECIDED");
 
   const payment = await storage.getPayment(request.paymentId);
-  if (!payment || payment.provider !== "stripe" || !payment.providerSessionId.startsWith("pi_")) {
+  const paymentIntentId = payment?.providerPaymentId?.startsWith("pi_")
+    ? payment.providerPaymentId
+    : payment?.providerSessionId.startsWith("pi_")
+      ? payment.providerSessionId
+      : null;
+  if (!payment || payment.provider !== "stripe" || !paymentIntentId) {
     throw new Error("PAYMENT_NOT_REFUNDABLE");
   }
   const mode = getModeOrThrow();
@@ -689,7 +682,7 @@ export async function issueStripeRefundRequest(input: {
 
   const stripe = await getUncachableStripeClient();
   const refund = await stripe.refunds.create({
-    payment_intent: payment.providerSessionId,
+    payment_intent: paymentIntentId,
     amount: request.amount,
     reverse_transfer: true,
     refund_application_fee: true,
@@ -703,7 +696,7 @@ export async function issueStripeRefundRequest(input: {
 
   if (refund.status === "succeeded") {
     await applyStripeRefundTotal({
-      paymentIntentId: payment.providerSessionId,
+      paymentIntentId,
       refundedAmount: payment.refundedAmount + request.amount,
       refundIds: [refund.id],
     });

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_BASE_URL } from '@/lib/config';
 import { apiRequest } from '@/lib/queryClient';
@@ -65,13 +65,14 @@ export default function ClubManagerFees({ clubId }: { clubId: string }) {
     },
     enabled: Boolean(clubId),
   });
-  const mockStatusQuery = useQuery({
-    queryKey: ['/api/payments/mock-methods'],
+  const payoutQuery = useQuery({
+    queryKey: ['/api/club-manager/fees', clubId, 'payment-account'],
     queryFn: async () => {
-      const response = await fetch(`${API_BASE_URL}/api/payments/mock-methods`, { credentials: 'include' });
-      if (!response.ok) throw new Error('Could not load payment capabilities');
+      const response = await fetch(`${API_BASE_URL}/api/club-manager/fees/${clubId}/payment-account`, { credentials: 'include' });
+      if (!response.ok) throw new Error('Could not load Stripe payout setup');
       return response.json();
     },
+    enabled: Boolean(clubId),
   });
 
   const teams = teamsQuery.data?.teams || [];
@@ -81,7 +82,16 @@ export default function ClubManagerFees({ clubId }: { clubId: string }) {
     ...(overviewQuery.data?.memberAssignments || []).map((row: any) => ({ ...row.assignment, kind: 'member' as const, fee: row.fee, payer: row.payer })),
   ], [overviewQuery.data]);
   const refunds = refundQuery.data?.requests || [];
-  const mockEnabled = mockStatusQuery.data?.enabled !== false;
+  const payoutAccount = payoutQuery.data?.account;
+  const connectStripe = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest(`/api/club-manager/fees/${clubId}/payment-account/onboarding`, { method: 'POST' });
+      const result = await response.json();
+      if (!response.ok || !result.url) throw new Error(result.error || 'Could not open Stripe setup');
+      return result;
+    },
+    onSuccess: (result) => Linking.openURL(result.url),
+  });
 
   const createPlan = useMutation({
     mutationFn: () => apiRequest(`/api/club-manager/fees/${clubId}/plans`, {
@@ -141,7 +151,18 @@ export default function ClubManagerFees({ clubId }: { clubId: string }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Club fee controls</Text>
-      <Text style={styles.caption}>Set parent, coach, midweek, and custom fees. Test payments and refund actions are disabled in production.</Text>
+      <Text style={styles.caption}>Set parent, coach, midweek, and custom fees. Stripe securely handles payments and club bank details.</Text>
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Club payouts with Stripe</Text>
+        {payoutQuery.isLoading ? <Text style={styles.muted}>Checking Stripe setup…</Text> : payoutQuery.isError ? <Text style={styles.error}>Could not load Stripe payout setup.</Text> : <>
+          <Text style={styles.muted}>{payoutAccount?.ready ? 'Payouts ready' : payoutAccount?.connected ? 'Setup in progress' : 'Not connected'}{payoutAccount?.mode ? ` · ${payoutAccount.mode} mode` : ''}</Text>
+          {payoutAccount?.connected && !payoutAccount.ready && <Text style={styles.helper}>Finish Stripe identity and payout verification to accept fees.</Text>}
+        </>}
+        <TouchableOpacity style={[styles.primaryButton, connectStripe.isPending && styles.disabled]} disabled={connectStripe.isPending} onPress={() => connectStripe.mutate()}>
+          <Text style={styles.primaryText}>{connectStripe.isPending ? 'Opening Stripe…' : payoutAccount?.ready ? 'Manage Stripe account' : payoutAccount?.connected ? 'Continue Stripe setup' : 'Connect Stripe'}</Text>
+        </TouchableOpacity>
+        {connectStripe.isError ? <Text style={styles.error}>{connectStripe.error.message}</Text> : null}
+      </View>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Create a fee schedule</Text>
         <Text style={styles.label}>Schedule name</Text>
@@ -240,13 +261,12 @@ export default function ClubManagerFees({ clubId }: { clubId: string }) {
           <View key={refund.id} style={styles.planRow}>
             <Text style={styles.rowTitle}>{money(refund.amount)} · {refund.status}</Text>
             <Text style={styles.muted}>Payment {refund.paymentId} · {refund.destinationLabel || 'Test destination'}</Text>
-            {refund.status === 'pending' && mockEnabled && <View style={styles.choiceRow}>
+            {refund.status === 'pending' && <View style={styles.choiceRow}>
               <TouchableOpacity style={styles.cancelButton} disabled={reviewRefund.isPending} onPress={() => reviewRefund.mutate({ id: refund.id, decision: 'reject' })}><Text style={styles.cancelText}>Decline</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.primaryButtonSmall} disabled={reviewRefund.isPending} onPress={() => reviewRefund.mutate({ id: refund.id, decision: 'issue' })}><Text style={styles.primaryText}>Issue test refund</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.primaryButtonSmall} disabled={reviewRefund.isPending} onPress={() => reviewRefund.mutate({ id: refund.id, decision: 'issue' })}><Text style={styles.primaryText}>Issue refund</Text></TouchableOpacity>
             </View>}
           </View>
         ))}
-        {!mockEnabled && refunds.length > 0 && <Text style={styles.helper}>Refund test actions are not enabled in this environment.</Text>}
         {reviewRefund.isError ? <Text style={styles.error}>{reviewRefund.error.message}</Text> : null}
       </View>
     </View>

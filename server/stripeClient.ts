@@ -1,5 +1,8 @@
 import Stripe from "stripe";
+import { ReplitConnectors } from "@replit/connectors-sdk";
+import { runMigrations, StripeSync } from "stripe-replit-sync";
 import type { PaymentMode } from "@shared/schema";
+import { areMockPaymentsEnabled } from "./paymentEnvironment";
 
 export type ConfiguredStripeMode = PaymentMode | "disabled";
 
@@ -8,6 +11,8 @@ type StripeCredentials = {
   publishableKey?: string;
   webhookSecret?: string;
 };
+
+let managedWebhookReady = false;
 
 function getRequestedMode(): ConfiguredStripeMode {
   const configured = process.env.PAYMENT_MODE?.trim().toLowerCase();
@@ -24,29 +29,23 @@ function keyMatchesMode(key: string, mode: PaymentMode, kind: "secret" | "publis
 export function getConfiguredStripeMode(): ConfiguredStripeMode {
   const mode = getRequestedMode();
   if (mode === "disabled") return mode;
-  if (process.env.NODE_ENV === "production" && mode !== "live") return "disabled";
+  if (process.env.NODE_ENV === "production" && mode !== "test" && mode !== "live") return "disabled";
   if (process.env.NODE_ENV !== "production" && mode !== "test") return "disabled";
   return mode;
 }
 
 export async function getStripeCredentials(): Promise<StripeCredentials> {
-  const hostname = process.env.REPLIT_CONNECTORS_HOSTNAME;
-  const replitToken = process.env.REPL_IDENTITY
-    ? `repl ${process.env.REPL_IDENTITY}`
-    : process.env.WEB_REPL_RENEWAL
-      ? `depl ${process.env.WEB_REPL_RENEWAL}`
-      : null;
-
-  if (!hostname || !replitToken) {
-    throw new Error("Stripe is not connected to this environment.");
-  }
+  const connectors = new ReplitConnectors();
+  const headers = await connectors.getProxyHeaders("stripe");
+  delete headers["Connector-Name"];
+  const connectorsOrigin = new URL(connectors.getProxyUrl()).origin;
 
   const response = await fetch(
-    `https://${hostname}/api/v2/connection?include_secrets=true&connector_names=stripe`,
+    `${connectorsOrigin}/api/v2/connection?include_secrets=true&connector_names=stripe`,
     {
       headers: {
         Accept: "application/json",
-        X_REPLIT_TOKEN: replitToken,
+        ...headers,
       },
       signal: AbortSignal.timeout(10_000),
     },
@@ -60,13 +59,20 @@ export async function getStripeCredentials(): Promise<StripeCredentials> {
     items?: Array<{ settings?: Record<string, unknown> }>;
   };
   const settings = data.items?.[0]?.settings;
-  const secretKey = typeof settings?.secret_key === "string" ? settings.secret_key : "";
-  const publishableKey = typeof settings?.publishable_key === "string"
-    ? settings.publishable_key
-    : typeof settings?.publishableKey === "string"
-      ? settings.publishableKey
-      : undefined;
-  const webhookSecret = typeof settings?.webhook_secret === "string"
+  const mode = getConfiguredStripeMode();
+  if (mode === "disabled") {
+    throw new Error("Stripe payments are disabled in this environment.");
+  }
+  const modeSuffix = mode.toUpperCase();
+  const secretKey = process.env[`STRIPE_SECRET_KEY_${modeSuffix}`]
+    || (typeof settings?.secret_key === "string" ? settings.secret_key : "")
+    || (typeof settings?.secret === "string" ? settings.secret : "");
+  const publishableKey = process.env[`STRIPE_PUBLISHABLE_KEY_${modeSuffix}`]
+    || (typeof settings?.publishable_key === "string" ? settings.publishable_key : "")
+    || (typeof settings?.publishableKey === "string" ? settings.publishableKey : "")
+    || (typeof settings?.publishable === "string" ? settings.publishable : "")
+    || undefined;
+  const connectedWebhookSecret = typeof settings?.webhook_secret === "string"
     ? settings.webhook_secret
     : undefined;
 
@@ -74,10 +80,9 @@ export async function getStripeCredentials(): Promise<StripeCredentials> {
     throw new Error("Stripe is connected but no API key is available.");
   }
 
-  const mode = getConfiguredStripeMode();
-  if (mode === "disabled") {
-    throw new Error("Stripe payments are disabled in this environment.");
-  }
+  const webhookSecret = connectedWebhookSecret
+    || process.env[`STRIPE_WEBHOOK_SECRET_${mode.toUpperCase()}`]
+    || process.env.STRIPE_WEBHOOK_SECRET;
   if (!keyMatchesMode(secretKey, mode, "secret")) {
     throw new Error(`Stripe is not configured with a ${mode}-mode API key.`);
   }
@@ -88,6 +93,63 @@ export async function getStripeCredentials(): Promise<StripeCredentials> {
   return { secretKey, publishableKey, webhookSecret };
 }
 
+export async function getStripeSync(): Promise<StripeSync> {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for Stripe payment sync.");
+  const credentials = await getStripeCredentials();
+  return new StripeSync({
+    poolConfig: { connectionString: databaseUrl },
+    stripeSecretKey: credentials.secretKey,
+    stripeWebhookSecret: credentials.webhookSecret || "",
+  });
+}
+
+export async function initializeStripeConnect(): Promise<void> {
+  managedWebhookReady = false;
+  const mode = getConfiguredStripeMode();
+  if (mode === "disabled") {
+    console.info("[stripe] Payments are disabled; skipping Stripe sync setup.");
+    return;
+  }
+
+  try {
+    console.info(`[stripe] Starting ${mode}-mode payment setup.`);
+    const databaseUrl = process.env.DATABASE_URL;
+    if (!databaseUrl) throw new Error("DATABASE_URL is required for Stripe payment sync.");
+    await getStripeCredentials();
+    console.info("[stripe] Connected Stripe keys are available.");
+    await runMigrations({ databaseUrl });
+    console.info("[stripe] Stripe sync schema is ready.");
+
+    const stripeSync = await getStripeSync();
+    const configuredDomains = process.env.REPLIT_DOMAINS?.split(",").map((domain) => domain.trim()).filter(Boolean);
+    const domain = configuredDomains?.[0] || process.env.REPLIT_DEV_DOMAIN;
+    if (!domain) throw new Error("No public Replit domain is configured for the Stripe webhook.");
+
+    const webhookUrl = `https://${domain}/api/webhooks/stripe`;
+    await stripeSync.findOrCreateManagedWebhook(webhookUrl, {
+      enabled_events: ["*"],
+      description: "TeamHub payment and Stripe data updates",
+    });
+    managedWebhookReady = true;
+    console.info(`[stripe] Managed ${mode}-mode webhook is ready.`);
+
+    void stripeSync.syncBackfill({ object: "all" })
+      .then(() => console.info("[stripe] Existing Stripe data sync completed."))
+      .catch((error) => {
+        const errorName = error instanceof Error ? error.name : "UnknownError";
+        console.error("[stripe] Existing Stripe data sync failed:", errorName);
+      });
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : "UnknownError";
+    console.error("[stripe] Payment setup failed; checkout remains disabled:", errorName);
+  }
+}
+
+export function isManagedStripeWebhookReady(): boolean {
+  return managedWebhookReady;
+}
+
 export async function getUncachableStripeClient(): Promise<Stripe> {
   const { secretKey } = await getStripeCredentials();
   return new Stripe(secretKey);
@@ -95,7 +157,7 @@ export async function getUncachableStripeClient(): Promise<Stripe> {
 
 export async function getStripePublicConfig() {
   const mode = getConfiguredStripeMode();
-  const mockEnabled = process.env.NODE_ENV !== "production";
+  const mockEnabled = areMockPaymentsEnabled();
 
   if (mode === "disabled") {
     return {
@@ -111,10 +173,7 @@ export async function getStripePublicConfig() {
 
   try {
     const credentials = await getStripeCredentials();
-    const enabled = Boolean(
-      credentials.publishableKey &&
-      credentials.webhookSecret,
-    );
+    const enabled = Boolean(credentials.publishableKey && managedWebhookReady);
     return {
       enabled,
       mode,

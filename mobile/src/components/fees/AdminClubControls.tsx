@@ -63,7 +63,7 @@ export default function AdminClubControls() {
       </View>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Club commission</Text>
-        <Text style={styles.muted}>Commission is deducted from simulated club proceeds. Enter a percentage from 0 to 100.</Text>
+        <Text style={styles.muted}>Commission is deducted from the club’s Stripe payment. TeamHub absorbs Stripe processing fees. Enter 0 to 100%; 0% disables the commission.</Text>
         {clubsQuery.isLoading ? <Text style={styles.muted}>Loading clubs…</Text> : clubsQuery.isError ? <Text style={styles.error}>{clubsQuery.error.message}</Text> : (Array.isArray(clubs) ? clubs : []).map((club: any) => {
           const value = commissionInputs[String(club.id)] ?? ((Number(club.platformFeeBps || 0) / 100).toFixed(2));
           return <View key={club.id} style={styles.application}>

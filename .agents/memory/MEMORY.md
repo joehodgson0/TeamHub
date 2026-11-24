@@ -6,3 +6,4 @@
 - [Expo SDK alignment](expo-sdk-alignment.md) — Expo install-fix may need manual config sync; if EAS cannot parse app.config.ts remotely, use a JS config and verify a cloud build.
 - [EAS build registry portability](eas-build-registry.md) — EAS cannot reach Replit’s internal npm proxy URLs; normalize lockfile URLs only in the remote pre-install hook.
 - [Post-merge database safety](post-merge-database-safety.md) — Keep automated merge setup away from database writes unless a safe migration path is explicitly configured.
+- [Club payment model](club-payment-model.md) — TeamHub absorbs processing costs, club commission is admin-configurable, and Stripe holds recipient bank details.

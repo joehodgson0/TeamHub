@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CalendarDays, CircleDollarSign, ClipboardList, CreditCard, Plus, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
+import { loadStripe } from "@stripe/stripe-js";
 
 type AnyRecord = Record<string, any>;
 const listFrom = (value: any, keys: string[]): AnyRecord[] => {
@@ -29,6 +31,58 @@ function ErrorPanel({ retry, text = "This information could not be loaded." }: {
   return <div role="alert" className="flex flex-col items-start justify-between gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"><p className="text-sm text-destructive">{text}</p><Button variant="outline" size="sm" onClick={retry}><RefreshCw className="mr-2 h-4 w-4" />Retry</Button></div>;
 }
 
+function StripePaymentForm({ payment, onComplete, onCancel }: {
+  payment: AnyRecord;
+  onComplete: () => void;
+  onCancel: () => void;
+}) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!stripe || !elements || isSubmitting) return;
+    setIsSubmitting(true);
+    setError("");
+    try {
+      const result = await stripe.confirmPayment({
+        elements,
+        confirmParams: {
+          return_url: `${window.location.origin}/payment-success?payment_id=${encodeURIComponent(payment.paymentId)}`,
+        },
+        redirect: "if_required",
+      });
+      if (result.error) throw new Error(result.error.message || "Stripe could not confirm this payment.");
+      if (result.paymentIntent?.status === "succeeded") {
+        const response = await apiRequest("POST", "/api/payments/confirm-intent", {
+          paymentId: payment.paymentId,
+          paymentIntentId: result.paymentIntent.id,
+        });
+        const confirmed = await response.json();
+        if (!response.ok || !confirmed.success) throw new Error(confirmed.error || "Payment completed but could not be confirmed.");
+      } else if (result.paymentIntent?.status !== "processing") {
+        throw new Error("The payment has not completed yet.");
+      }
+      onComplete();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Stripe could not confirm this payment.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return <form onSubmit={submit} className="space-y-5">
+    <PaymentElement options={{ layout: "tabs" }} />
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>Cancel</Button>
+      <Button type="submit" disabled={!stripe || !elements || isSubmitting}>{isSubmitting ? "Processing…" : "Pay securely"}</Button>
+    </div>
+  </form>;
+}
+
 function MyFees() {
   const mine = useQuery({ queryKey: ["/api/fees/mine"] });
   const methodsQuery = useQuery({ queryKey: ["/api/payments/mock-methods"] });
@@ -40,6 +94,7 @@ function MyFees() {
   const [checkoutMethodId, setCheckoutMethodId] = useState("");
   const [saveForLater, setSaveForLater] = useState(true);
   const [saveCardForLater, setSaveCardForLater] = useState(false);
+  const [stripePayment, setStripePayment] = useState<AnyRecord | null>(null);
   const [testLastFour, setTestLastFour] = useState("");
   const source = mine.data as AnyRecord | undefined;
   const assignments = [
@@ -61,6 +116,10 @@ function MyFees() {
   const methods = listFrom(methodsQuery.data, ["methods", "mockMethods", "items"]);
   const mockEnabled = (methodsQuery.data as AnyRecord | undefined)?.enabled === true;
   const paymentConfig = paymentConfigQuery.data as AnyRecord | undefined;
+  const stripePromise = useMemo(
+    () => paymentConfig?.publishableKey ? loadStripe(paymentConfig.publishableKey) : null,
+    [paymentConfig?.publishableKey],
+  );
   const paymentMutation = useMutation({
     mutationFn: async ({ assignment, outcome, methodId, method, saveMethod }: { assignment: AnyRecord; outcome: "success" | "failure"; methodId?: string; method?: AnyRecord; saveMethod?: boolean }) => {
       const response = await apiRequest("POST", "/api/payments/mock", {
@@ -81,21 +140,18 @@ function MyFees() {
       await queryClient.invalidateQueries({ queryKey: ["/api/payments/mock-methods"] });
     },
   });
-  const stripeCheckoutMutation = useMutation({
+  const stripeIntentMutation = useMutation({
     mutationFn: async (assignment: AnyRecord) => {
-      const response = await apiRequest("POST", "/api/payments/checkout", {
+      const response = await apiRequest("POST", "/api/payments/intent", {
         assignmentKind: assignment.assignmentType,
         assignmentId: assignment.id,
         saveForLater: saveCardForLater,
       });
       const data = await response.json();
-      if (!response.ok || !data.checkoutUrl) throw new Error(data.error || "Stripe checkout could not be started.");
+      if (!response.ok || !data.paymentIntentClientSecret) throw new Error(data.error || "Stripe checkout could not be started.");
       return data;
     },
-    onSuccess: (data) => window.location.assign(data.checkoutUrl),
-    onError: (error) => {
-      console.error("Stripe checkout could not be started:", error.message);
-    },
+    onSuccess: (data) => setStripePayment(data),
   });
   const addMethodMutation = useMutation({
     mutationFn: async () => {
@@ -149,11 +205,11 @@ function MyFees() {
         const due = Math.max(0, Number(assignment.amountDue || 0) - Number(assignment.amountPaid || 0));
         return <div key={assignment.id} className="flex flex-col gap-4 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{fee.name || assignment.feeName || assignment.name || "Club fee"}</h3><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{assignment.player?.name || assignment.payer?.name || assignment.playerName || ""}{assignment.dueDate ? ` · Due ${dueDateLabel(assignment.dueDate)}` : ""}</p><p className="mt-2 text-sm"><span className="font-semibold">{cash(assignment.amountPaid)}</span><span className="text-muted-foreground"> paid of {cash(assignment.amountDue)}</span></p></div>
-          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span>{paymentConfig?.enabled && <Button size="sm" disabled={stripeCheckoutMutation.isPending} onClick={() => stripeCheckoutMutation.mutate(assignment)}>{stripeCheckoutMutation.isPending ? "Opening…" : "Pay securely"}</Button>}{mockEnabled && <Button size="sm" variant="outline" disabled={paymentMutation.isPending} onClick={() => openCheckout(assignment)}>Test simulation</Button>}</div>}
+          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span>{paymentConfig?.enabled && <Button size="sm" disabled={stripeIntentMutation.isPending} onClick={() => stripeIntentMutation.mutate(assignment)}>{stripeIntentMutation.isPending ? "Opening…" : "Pay securely"}</Button>}{mockEnabled && <Button size="sm" variant="outline" disabled={paymentMutation.isPending} onClick={() => openCheckout(assignment)}>Test simulation</Button>}</div>}
         </div>;
       })}
       {paymentMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">Test payment could not be recorded: {paymentMutation.error.message}</p>}
-      {stripeCheckoutMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{stripeCheckoutMutation.error.message}</p>}
+      {stripeIntentMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{stripeIntentMutation.error.message}</p>}
       {!paymentConfig?.enabled && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">{paymentConfig?.message || "Stripe checkout is not enabled in this environment."}</p>}
     </CardContent></Card>
       {mockEnabled && <Card><CardHeader><CardTitle className="text-lg">Test payment simulator</CardTitle><CardDescription>For development/testing only. These success and failure controls do not charge a card and never collect card or bank details.</CardDescription></CardHeader><CardContent className="space-y-4">
@@ -168,6 +224,33 @@ function MyFees() {
       </form>
       {addMethodMutation.isError && <p role="alert" className="text-sm text-destructive">{addMethodMutation.error.message}</p>}
      </CardContent></Card>}
+     <Dialog open={Boolean(stripePayment)} onOpenChange={(open) => { if (!open) setStripePayment(null); }}>
+       <DialogContent className="sm:max-w-xl">
+         <DialogHeader>
+           <DialogTitle>Pay securely with Stripe</DialogTitle>
+           <DialogDescription>Your payment details go directly to Stripe. TeamHub does not receive or store card or bank details.</DialogDescription>
+         </DialogHeader>
+         {stripePayment && stripePromise && <div className="space-y-4">
+           <p className="rounded-lg bg-muted/50 p-3 text-sm">Amount due: <strong>{cash(stripePayment.amount)}</strong></p>
+           <Elements stripe={stripePromise} options={{
+             clientSecret: stripePayment.paymentIntentClientSecret,
+             customerSessionClientSecret: stripePayment.customerSessionClientSecret,
+             appearance: { theme: "stripe" },
+           }}>
+             <StripePaymentForm
+               payment={stripePayment}
+               onCancel={() => setStripePayment(null)}
+               onComplete={async () => {
+                 setStripePayment(null);
+                 await queryClient.invalidateQueries({ queryKey: ["/api/fees/mine"] });
+                 await queryClient.invalidateQueries({ queryKey: ["/api/payments/history"] });
+               }}
+             />
+           </Elements>
+         </div>}
+         {stripePayment && !stripePromise && <p role="alert" className="text-sm text-destructive">Stripe payment configuration is incomplete.</p>}
+       </DialogContent>
+     </Dialog>
      <Dialog open={Boolean(checkoutAssignment)} onOpenChange={(open) => { if (!open) setCheckoutAssignment(null); }}>
        <DialogContent>
          <DialogHeader>

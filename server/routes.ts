@@ -6,11 +6,11 @@ import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, crea
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import bcrypt from "bcryptjs";
 import { getStripePublicConfig } from "./stripeClient";
+import { areMockPaymentsEnabled } from "./paymentEnvironment";
 import {
   confirmStripeCheckoutSession,
   confirmStripePaymentIntent,
   createClubStripeOnboardingLink,
-  createStripeCheckoutForFee,
   createStripePaymentIntentForFee,
   getClubStripeAccountStatus,
   issueStripeRefundRequest,
@@ -85,9 +85,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   const getAppBaseUrl = (): string => {
     const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
-    const rawUrl = process.env.APP_URL
-      || (configuredDomain ? `https://${configuredDomain}` : null)
-      || (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : null);
+    const developmentUrl = configuredDomain
+      ? `https://${configuredDomain}`
+      : process.env.REPLIT_DEV_DOMAIN
+        ? `https://${process.env.REPLIT_DEV_DOMAIN}`
+        : null;
+    const rawUrl = process.env.NODE_ENV === "production"
+      ? process.env.APP_URL || developmentUrl
+      : developmentUrl || process.env.APP_URL;
     if (!rawUrl) throw new Error("APP_URL_NOT_CONFIGURED");
     const url = new URL(rawUrl);
     if (url.protocol !== "https:" && url.hostname !== "localhost") {
@@ -100,7 +105,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const code = error instanceof Error ? error.message : "";
     if (code === "FEE_ASSIGNMENT_ACCESS_DENIED") return 403;
     if (code === "FEE_ASSIGNMENT_NOT_FOUND" || code === "FEE_NOT_FOUND" || code === "CLUB_NOT_FOUND" || code === "PAYMENT_NOT_FOUND") return 404;
-    if (code === "PAYMENT_ALREADY_IN_PROGRESS" || code === "CLUB_PAYOUTS_NOT_CONFIGURED" || code === "CLUB_PAYOUTS_NOT_READY") return 409;
+    if (code === "PAYMENT_ALREADY_IN_PROGRESS" || code === "FEE_ALREADY_PAID" || code === "FEE_ASSIGNMENT_CANCELLED" || code === "CLUB_PAYOUTS_NOT_CONFIGURED" || code === "CLUB_PAYOUTS_NOT_READY") return 409;
     if (code === "STRIPE_PAYMENTS_DISABLED" || code === "STRIPE_CHECKOUT_NOT_READY" || code === "STRIPE_WEBHOOK_NOT_CONFIGURED") return 503;
     if (code === "PAYMENT_MODE_MISMATCH") return 409;
     if (code.startsWith("STRIPE_")) return 503;
@@ -2770,52 +2775,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json(await getStripePublicConfig());
   });
 
-  app.post("/api/payments/checkout", async (req: any, res) => {
-    const userId = getUserIdFromSession(req);
-    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    const parsed = z.object({
-      assignmentKind: z.enum(["player", "member"]).optional(),
-      assignmentType: z.enum(["player", "member"]).optional(),
-      assignmentId: z.string().optional(),
-      feeAssignmentId: z.string().optional(),
-      saveForLater: z.boolean().optional().default(false),
-    }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ success: false, error: "Invalid checkout request" });
-    const assignmentKind = parsed.data.assignmentKind || parsed.data.assignmentType || (parsed.data.feeAssignmentId ? "player" : undefined);
-    const assignmentId = parsed.data.assignmentId || parsed.data.feeAssignmentId;
-    if (!assignmentKind || !assignmentId) {
-      return res.status(400).json({ success: false, error: "Fee assignment is required" });
-    }
-
-    try {
-      const baseUrl = getAppBaseUrl();
-      const checkout = await createStripeCheckoutForFee({
-        userId,
-        assignmentKind,
-        assignmentId,
-        saveForLater: parsed.data.saveForLater,
-        successUrl: `${baseUrl}/payment-success?session_id={CHECKOUT_SESSION_ID}`,
-        cancelUrl: `${baseUrl}/fees?payment=cancelled`,
-      });
-      res.json({ success: true, ...checkout });
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "STRIPE_CHECKOUT_FAILED";
-      console.error("Create Stripe Checkout failed:", code);
-      res.status(paymentErrorStatus(error)).json({
-        success: false,
-        error: code === "CLUB_PAYOUTS_NOT_CONFIGURED"
-          ? "This club has not finished setting up payouts."
-          : code === "CLUB_PAYOUTS_NOT_READY"
-            ? "This club’s Stripe payout setup is still being verified."
-            : code === "PAYMENT_ALREADY_IN_PROGRESS"
-              ? "A payment is already in progress for this fee."
-              : code.startsWith("FEE_")
-                ? "This fee cannot be paid with the current account."
-                : "Stripe checkout is not ready. Please try again later.",
-      });
-    }
-  });
-
   app.post("/api/payments/intent", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
@@ -2838,7 +2797,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Create Stripe PaymentIntent failed:", code);
       res.status(paymentErrorStatus(error)).json({
         success: false,
-        error: code === "CLUB_PAYOUTS_NOT_CONFIGURED"
+        error: code === "FEE_ALREADY_PAID"
+          ? "This fee has already been paid."
+          : code === "NO_AMOUNT_DUE"
+            ? "There is no amount due for this fee."
+            : code === "CLUB_PAYOUTS_NOT_CONFIGURED"
           ? "This club has not finished setting up payouts."
           : code === "CLUB_PAYOUTS_NOT_READY"
             ? "This club’s Stripe payout setup is still being verified."
@@ -2948,7 +2911,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) {
         return res.status(401).json({ success: false, error: "Unauthorized" });
       }
-      if (process.env.NODE_ENV === "production") {
+      if (!areMockPaymentsEnabled()) {
         return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
       }
 
@@ -3237,7 +3200,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/payments/mock-methods", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.json({ success: true, enabled: false, methods: [] });
+    if (!areMockPaymentsEnabled()) return res.json({ success: true, enabled: false, methods: [] });
     try {
       res.json({ success: true, enabled: true, methods: await getMockPaymentMethods(userId) });
     } catch (error) {
@@ -3249,7 +3212,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/payments/mock-methods", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    if (!areMockPaymentsEnabled()) return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
     const parsed = z.object({
       type: mockPaymentMethodTypeEnum,
       label: z.string().trim().min(1).max(80),
@@ -3268,7 +3231,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete("/api/payments/mock-methods/:id", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    if (!areMockPaymentsEnabled()) return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
     const deleted = await deleteMockPaymentMethod(userId, req.params.id);
     res.status(deleted ? 200 : 404).json({ success: deleted, error: deleted ? undefined : "Test method not found" });
   });
@@ -3276,7 +3239,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/payments/mock", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (process.env.NODE_ENV === "production") return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
+    if (!areMockPaymentsEnabled()) return res.status(404).json({ success: false, error: "Simulated payments are unavailable" });
     const parsed = z.object({
       assignmentType: z.enum(["player", "member"]),
       assignmentId: z.string().min(1),
@@ -3306,7 +3269,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       } else {
         const ownAssignments = await getMyFeeAssignments(userId, user.activeClubId);
-        const assignment = ownAssignments.memberAssignments.find((row) => row.assignment.id === parsed.data.assignmentId);
+        const assignment = ownAssignments.memberAssignments.find((row: any) => row.assignment.id === parsed.data.assignmentId);
         if (!assignment || assignment.assignment.clubId !== user.activeClubId || !user.roles.includes("coach")) {
           return res.status(403).json({ success: false, error: "You cannot pay this fee" });
         }
@@ -3401,7 +3364,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       if (parsed.data.decision === "issue") {
         const [refundRequest] = await getClubRefundRequests(user.activeClubId)
-          .then((requests) => requests.filter((item) => item.id === req.params.id));
+          .then((requests: any[]) => requests.filter((item: any) => item.id === req.params.id));
         if (!refundRequest) return res.status(404).json({ success: false, error: "Refund request not found" });
         const payment = await storage.getPayment(refundRequest.paymentId);
         if (payment?.provider === "stripe") {
@@ -3413,7 +3376,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
           return res.status(request?.status === "approved" ? 202 : 200).json({ success: true, request });
         }
-        if (process.env.NODE_ENV === "production") {
+        if (!areMockPaymentsEnabled()) {
           return res.status(400).json({ success: false, error: "Only real Stripe payments can be refunded in production." });
         }
       }

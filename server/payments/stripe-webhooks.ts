@@ -2,8 +2,9 @@ import { and, eq } from "drizzle-orm";
 import Stripe from "stripe";
 import { clubStripeAccounts, payments } from "@shared/schema";
 import { db } from "../db";
-import { getConfiguredStripeMode, getStripeCredentials } from "../stripeClient";
+import { getConfiguredStripeMode, getStripeSync, getUncachableStripeClient } from "../stripeClient";
 import { applyStripeRefundTotal, finalizeStripePayment } from "./stripe-connect-service";
+import { paymentIntentWebhookOutcome } from "./payment-rules";
 
 async function markPaymentFailed(paymentId?: string) {
   if (!paymentId) return;
@@ -20,7 +21,7 @@ async function paymentReceiptUrl(stripe: Stripe, paymentIntentId: string): Promi
       expand: ["latest_charge"],
     });
     const charge = typeof intent.latest_charge === "object" ? intent.latest_charge : null;
-    return charge && !charge.deleted ? charge.receipt_url : null;
+    return charge ? charge.receipt_url : null;
   } catch {
     return null;
   }
@@ -30,11 +31,11 @@ export async function processStripeWebhook(payload: Buffer, signature: string) {
   if (!Buffer.isBuffer(payload)) throw new Error("STRIPE_WEBHOOK_BODY_MUST_BE_RAW");
   const mode = getConfiguredStripeMode();
   if (mode === "disabled") throw new Error("STRIPE_PAYMENTS_DISABLED");
-  const credentials = await getStripeCredentials();
-  if (!credentials.webhookSecret) throw new Error("STRIPE_WEBHOOK_NOT_CONFIGURED");
 
-  const stripe = new Stripe(credentials.secretKey);
-  const event = stripe.webhooks.constructEvent(payload, signature, credentials.webhookSecret);
+  const stripeSync = await getStripeSync();
+  await stripeSync.processWebhook(payload, signature);
+  const event = JSON.parse(payload.toString("utf8")) as Stripe.Event;
+  const stripe = await getUncachableStripeClient();
   if (event.livemode !== (mode === "live")) {
     throw new Error("STRIPE_WEBHOOK_MODE_MISMATCH");
   }
@@ -60,21 +61,21 @@ export async function processStripeWebhook(payload: Buffer, signature: string) {
       await markPaymentFailed(session.metadata?.paymentRecordId);
       break;
     }
-    case "payment_intent.succeeded": {
+    case "payment_intent.succeeded":
+    case "payment_intent.payment_failed":
+    case "payment_intent.canceled": {
       const intent = event.data.object as Stripe.PaymentIntent;
-      if (intent.metadata.paymentRecordId) {
+      const outcome = paymentIntentWebhookOutcome(event.type);
+      if (!intent.metadata.paymentRecordId) break;
+      if (outcome === "succeeded") {
         await finalizeStripePayment({
           paymentId: intent.metadata.paymentRecordId,
           providerPaymentId: intent.id,
           receiptUrl: await paymentReceiptUrl(stripe, intent.id),
         });
+      } else if (outcome === "failed") {
+        await markPaymentFailed(intent.metadata.paymentRecordId);
       }
-      break;
-    }
-    case "payment_intent.payment_failed":
-    case "payment_intent.canceled": {
-      const intent = event.data.object as Stripe.PaymentIntent;
-      await markPaymentFailed(intent.metadata.paymentRecordId);
       break;
     }
     case "charge.refunded": {
@@ -102,7 +103,7 @@ export async function processStripeWebhook(payload: Buffer, signature: string) {
         expand: ["latest_charge"],
       });
       const charge = typeof intent.latest_charge === "object" ? intent.latest_charge : null;
-      if (charge && !charge.deleted) {
+      if (charge) {
         await applyStripeRefundTotal({
           paymentIntentId,
           refundedAmount: charge.amount_refunded,

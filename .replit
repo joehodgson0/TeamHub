@@ -65,6 +65,9 @@ integrations = ["javascript_database:1.0.0", "javascript_log_in_with_replit:1.0.
 APP_URL = "https://teamhubuk.net"
 EXPO_PUBLIC_API_URL = "https://team-hub-uk.replit.app"
 
+[userenv.development]
+PAYMENT_MODE = "test"
+
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 300000

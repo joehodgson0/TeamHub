@@ -76,7 +76,7 @@ export default function Club() {
         </Card>
       ) : (
         <section className="space-y-3">
-          <div><h2 className="text-xl font-bold">Your clubs</h2><p className="text-sm text-muted-foreground">Review your club details and payment commission.</p></div>
+           <div><h2 className="text-xl font-bold">Your clubs</h2><p className="text-sm text-muted-foreground">Set each club’s commission from 0% to 100%. TeamHub absorbs Stripe processing fees.</p></div>
           {clubs.map((club) => (
             <Card key={club.id} className="overflow-hidden">
               <CardHeader className="pb-2">

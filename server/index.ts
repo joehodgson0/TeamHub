@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
+import { initializeStripeConnect } from "./stripeClient";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -25,8 +26,18 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-      "script-src": ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
-      "connect-src": ["'self'", "*.replit.dev", "*.replit.app", "https://replit.com"],
+      "script-src": ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://js.stripe.com", "https://replit.com"],
+      "connect-src": [
+        "'self'",
+        "*.replit.dev",
+        "*.replit.app",
+        "https://replit.com",
+        "https://api.stripe.com",
+        "https://r.stripe.com",
+        "https://q.stripe.com",
+        "https://m.stripe.network",
+      ],
+      "frame-src": ["'self'", "https://js.stripe.com", "https://hooks.stripe.com"],
     },
   },
 }));
@@ -279,6 +290,7 @@ function setupProductionBuild() {
       log(`serving on port ${port}`);
       console.log(`[startup] ✅ Server successfully started in ${process.env.NODE_ENV} mode`);
       console.log(`[startup] 🚀 Application ready at http://127.0.0.1:${port}`);
+      void initializeStripeConnect();
     });
     
   } catch (error) {

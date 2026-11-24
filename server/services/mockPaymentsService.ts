@@ -13,17 +13,13 @@ import {
   type MockPaymentMethod,
 } from "@shared/schema";
 import { db } from "../db";
+import { calculateMockPaymentOutcome } from "../payments/payment-rules";
 
 type MockMethodInput = {
   type: "card" | "apple_pay" | "google_pay" | "bank_debit";
   label: string;
   lastFour?: string | null;
 };
-
-function calculateCommission(amount: number, bps: number) {
-  const platformFeeAmount = Math.round((amount * bps) / 10000);
-  return { platformFeeAmount, clubNetAmount: amount - platformFeeAmount };
-}
 
 export async function getMockPaymentMethods(userId: string) {
   return db.select().from(mockPaymentMethods).where(eq(mockPaymentMethods.userId, userId));
@@ -62,7 +58,7 @@ export async function processMockPayment(input: {
     throw new Error("ONE_ASSIGNMENT_REQUIRED");
   }
 
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     let amountDue = 0;
     let amountPaid = 0;
     let clubId: string;
@@ -140,25 +136,29 @@ export async function processMockPayment(input: {
     } else {
       throw new Error("PAYMENT_METHOD_REQUIRED");
     }
+    if (!method) throw new Error("PAYMENT_METHOD_REQUIRED");
 
     const [club] = await tx.select({ platformFeeBps: clubs.platformFeeBps }).from(clubs).where(eq(clubs.id, clubId));
     if (!club) throw new Error("CLUB_NOT_FOUND");
-    const { platformFeeAmount, clubNetAmount } = input.outcome === "success"
-      ? calculateCommission(amount, club.platformFeeBps)
-      : { platformFeeAmount: 0, clubNetAmount: 0 };
+    const paymentOutcome = calculateMockPaymentOutcome({
+      amount,
+      outcome: input.outcome,
+      commissionBps: club.platformFeeBps,
+    });
     const [payment] = await tx.insert(payments).values({
       id: `pay_${randomUUID()}`,
       feeAssignmentId: updateTarget === "player" ? assignmentId : null,
       memberFeeAssignmentId: updateTarget === "member" ? assignmentId : null,
       amount,
       provider: "manual",
+      paymentMode: "test",
       providerSessionId: `mock_${randomUUID()}`,
       providerPaymentId: method.id,
-      status: input.outcome === "success" ? "succeeded" : "failed",
+      status: paymentOutcome.status,
       paidByUserId: input.userId,
-      commissionBps: input.outcome === "success" ? club.platformFeeBps : 0,
-      platformFeeAmount,
-      clubNetAmount,
+      commissionBps: paymentOutcome.commissionBps,
+      platformFeeAmount: paymentOutcome.platformFeeAmount,
+      clubNetAmount: paymentOutcome.clubNetAmount,
     }).returning();
 
     if (input.outcome === "success") {
@@ -197,7 +197,7 @@ export async function requestCoachRefund(input: {
   amount: number;
   destinationLabel: string;
 }) {
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     await tx.execute(sql`select id from payments where id = ${input.paymentId} for update`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, input.paymentId));
     if (!payment || !payment.memberFeeAssignmentId || payment.paidByUserId !== input.userId) {
@@ -214,7 +214,7 @@ export async function requestCoachRefund(input: {
       eq(refundRequests.paymentId, input.paymentId),
       inArray(refundRequests.status, ["pending", "approved"]),
     ));
-    const reserved = prior.reduce((sum, row) => sum + row.amount, 0);
+    const reserved = prior.reduce((sum: number, row: any) => sum + row.amount, 0);
     const refundable = payment.amount - payment.refundedAmount - reserved;
     if (input.amount > refundable) throw new Error("REFUND_EXCEEDS_REMAINING");
     const [request] = await tx.insert(refundRequests).values({
@@ -236,7 +236,7 @@ export async function decideCoachRefund(input: {
   decision: "issue" | "reject";
   note?: string;
 }) {
-  return db.transaction(async (tx) => {
+  return db.transaction(async (tx: any) => {
     await tx.execute(sql`select id from refund_requests where id = ${input.requestId} for update`);
     const [request] = await tx.select().from(refundRequests).where(eq(refundRequests.id, input.requestId));
     if (!request) throw new Error("REFUND_NOT_FOUND");
