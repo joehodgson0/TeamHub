@@ -44,6 +44,7 @@
       [
         "@stripe/stripe-react-native",
         {
+          "merchantIdentifier": "merchant.com.joehodgson0.teamhub",
           "enableGooglePay": true
         }
       ]

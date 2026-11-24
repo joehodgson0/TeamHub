@@ -68,6 +68,9 @@ EXPO_PUBLIC_API_URL = "https://team-hub-uk.replit.app"
 [userenv.development]
 PAYMENT_MODE = "test"
 
+[userenv.shared]
+APPLE_PAY_MERCHANT_ID = "merchant.com.joehodgson0.teamhub"
+
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 300000
