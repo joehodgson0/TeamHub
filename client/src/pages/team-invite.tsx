@@ -14,6 +14,7 @@ type InvitationResponse = {
   invitation: {
     email: string;
     role: "parent" | "coach";
+    isTrialist: boolean;
     team: { id: string; name: string; ageGroup: string };
     expiresAt: string;
   };
@@ -54,6 +55,8 @@ export default function TeamInvite() {
       await queryClient.invalidateQueries({ queryKey: ["/api/auth/user-session"] });
       queryClient.invalidateQueries({ queryKey: ["/api/teams/club"] });
       queryClient.invalidateQueries({ queryKey: ["/api/players/parent"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/players/team"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/trialist-invitations/mine"] });
       navigate(result.role === "parent" ? "/dependents" : "/team");
     } catch (acceptError) {
       setError(acceptError instanceof Error ? acceptError.message : "Unable to accept invitation");
@@ -70,9 +73,13 @@ export default function TeamInvite() {
     <div className="min-h-screen bg-gradient-to-br from-primary/10 to-secondary/10 flex items-center justify-center p-4">
       <Card className="w-full max-w-lg">
         <CardHeader>
-          <CardTitle>Team invitation</CardTitle>
+          <CardTitle>{invitation?.isTrialist ? "Trialist invitation" : "Team invitation"}</CardTitle>
           <CardDescription>
-            {isLoading ? "Loading invitation…" : invitation ? `Join ${invitation.team.name} (${invitation.team.ageGroup}) as a ${invitation.role}.` : "Unable to load this invitation."}
+            {isLoading ? "Loading invitation…" : invitation
+              ? invitation.isTrialist
+                ? `A coach approved your child's trial with ${invitation.team.name} (${invitation.team.ageGroup}).`
+                : `Join ${invitation.team.name} (${invitation.team.ageGroup}) as a ${invitation.role}.`
+              : "Unable to load this invitation."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -82,6 +89,7 @@ export default function TeamInvite() {
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
                 Sign in or create an account using <strong>{invitation.email}</strong> to continue.
+                {invitation.isTrialist && " You will add your child's details after signing in."}
               </p>
               <div className="grid grid-cols-2 gap-3">
                 <Link href={`/login?${authQuery}`}><Button className="w-full">Sign in</Button></Link>
@@ -98,7 +106,7 @@ export default function TeamInvite() {
               {invitation.role === "parent" && (
                 <>
                   <div className="space-y-2">
-                    <Label htmlFor="dependent-name">Dependent name</Label>
+                    <Label htmlFor="dependent-name">{invitation.isTrialist ? "Child's name" : "Dependent name"}</Label>
                     <Input id="dependent-name" value={dependentName} onChange={(event) => setDependentName(event.target.value)} />
                   </div>
                   <div className="space-y-2">
@@ -106,7 +114,9 @@ export default function TeamInvite() {
                     <Input id="dependent-dob" type="date" value={dependentDateOfBirth} onChange={(event) => setDependentDateOfBirth(event.target.value)} />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    If this dependent already exists on the team, your account will be linked instead of creating a duplicate.
+                    {invitation.isTrialist
+                      ? "Only your family provides these details. The child will be added as a trialist."
+                      : "If this dependent already exists on the team, your account will be linked instead of creating a duplicate."}
                   </p>
                 </>
               )}
@@ -115,7 +125,7 @@ export default function TeamInvite() {
                 disabled={isAccepting || (invitation.role === "parent" && (!dependentName.trim() || !dependentDateOfBirth))}
                 onClick={acceptInvitation}
               >
-                {isAccepting ? "Accepting…" : `Join ${invitation.team.name}`}
+                {isAccepting ? "Accepting…" : invitation.isTrialist ? "Accept trial invitation" : `Join ${invitation.team.name}`}
               </Button>
             </div>
           )}

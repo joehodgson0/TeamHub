@@ -463,6 +463,33 @@ export const players = pgTable("players", {
   emergencyContacts: json("emergency_contacts").$type<EmergencyContact[]>(),
 });
 
+export const trialistRequests = pgTable(
+  "trialist_requests",
+  {
+    id: varchar("id").primaryKey(),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    email: varchar("email").notNull(),
+    requestedBy: varchar("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status").$type<"pending_review" | "invited" | "rejected" | "accepted" | "expired">().notNull().default("pending_review"),
+    tokenHash: varchar("token_hash", { length: 64 }),
+    reviewedBy: varchar("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at"),
+    invitationExpiresAt: timestamp("invitation_expires_at"),
+    acceptedAt: timestamp("accepted_at"),
+    acceptedPlayerId: varchar("accepted_player_id").references(() => players.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_trialist_requests_team_status").on(table.teamId, table.status),
+    index("IDX_trialist_requests_requester").on(table.requestedBy),
+    uniqueIndex("IDX_trialist_requests_token_hash").on(table.tokenHash),
+    uniqueIndex("IDX_trialist_requests_open_email").on(table.teamId, table.email).where(
+      sql`${table.status} in ('pending_review', 'invited')`,
+    ),
+    check("trialist_requests_status_check", sql`${table.status} in ('pending_review', 'invited', 'rejected', 'accepted', 'expired')`),
+  ],
+);
+
 // A player can be managed by more than one parent/guardian. `players.parentId`
 // remains the primary contact for compatibility with existing records and billing.
 export const playerGuardians = pgTable(
@@ -907,6 +934,12 @@ export const insertFeeScheduleSchema = createInsertSchema(feeSchedules).omit({ c
 export const insertFeeEnrollmentSchema = createInsertSchema(feeEnrollments).omit({ createdAt: true });
 export const insertClubMembershipSchema = createInsertSchema(clubMemberships);
 export const insertClubManagerApplicationSchema = createInsertSchema(clubManagerApplications).omit({ createdAt: true });
+export const createTrialistRequestSchema = z.object({
+  email: z.string().trim().email().max(320).transform((email) => email.toLowerCase()),
+});
+export const reviewTrialistRequestSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+});
 export const insertFeePlanSchema = createInsertSchema(feePlans).omit({ createdAt: true, updatedAt: true });
 export const insertMemberFeeAssignmentSchema = createInsertSchema(memberFeeAssignments).omit({ createdAt: true });
 export const insertMockPaymentMethodSchema = createInsertSchema(mockPaymentMethods).omit({ createdAt: true });
@@ -923,8 +956,9 @@ export type ClubAssociation = z.infer<typeof clubAssociationSchema>;
 export type Team = z.infer<typeof teamSchema>;
 export type CreateTeam = z.infer<typeof createTeamSchema>;
 export type TeamAssociation = z.infer<typeof teamAssociationSchema>;
-export type Player = typeof players.$inferSelect;
+export type Player = typeof players.$inferSelect & { isTrialist?: boolean };
 export type PlayerGuardian = typeof playerGuardians.$inferSelect;
+export type TrialistRequest = typeof trialistRequests.$inferSelect;
 export type AddPlayer = z.infer<typeof addPlayerSchema>;
 export type Event = z.infer<typeof eventSchema>;
 export type CreateEvent = z.infer<typeof createEventSchema>;

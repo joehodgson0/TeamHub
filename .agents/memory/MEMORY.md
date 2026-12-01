@@ -8,3 +8,4 @@
 - [EAS preview API domains](eas-preview-api-domain.md) — compare the baked-in preview API URL with the current Replit dev domain before building; stale hosts leave previews on an old backend.
 - [Post-merge database safety](post-merge-database-safety.md) — Keep automated merge setup away from database writes unless a safe migration path is explicitly configured.
 - [Club payment model](club-payment-model.md) — TeamHub absorbs processing costs, club commission is admin-configurable, and Stripe holds recipient bank details.
+- [Drizzle schema rollout safety](schema-rollout-safety.md) — Additive model columns can break existing `select()` queries until the migration runs; gate or isolate new state during rollout.
