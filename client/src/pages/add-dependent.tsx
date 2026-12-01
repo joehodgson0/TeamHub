@@ -11,7 +11,7 @@ import { useState } from "react";
  */
 export default function AddDependent() {
   const [, setLocation] = useLocation();
-  const [modalOpen, setModalOpen] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
 
   const handleSuccess = () => {
     setLocation("/");
