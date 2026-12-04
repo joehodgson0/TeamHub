@@ -2,6 +2,11 @@
 
 Date: 3 December 2026. Status: source-based planning assessment, not runtime acceptance or a fixed quote.
 
+## Companion documents
+
+- Tidi Functional Specification_v1.docx: functional behaviour, implementation descriptions, acceptance checks and functional decisions.
+- Tidi Cost Analysis_v1.docx: deliverable coverage and remaining-work estimates, pricing, operating costs, subscriptions and commercial decisions. These sections were moved out of the specification on 4 December 2026.
+
 ## Scope and scoring
 
 The estimate covers the TiDI website and core membership operations only: FR-01 to FR-06, the basic parts of FR-08/09/12/13/14, and website work under FR-15. New sporting tools (FR-10/11), league integrations (FR-07), enhanced integrations, advanced communication and mobile work are excluded. Existing sporting functions remain reusable, but their expansion is not priced.
@@ -16,7 +21,7 @@ Confirmed: **12 teams and 200 players** initially, with launch required **before
 
 At GBP 10/team/month, revenue is GBP 120/month, below the illustrative GBP 130 operating allowance. The proposed GBP 150 minimum leaves only GBP 20 before provider fees, build recovery and profit. It requires agreement and validation. With GBP 1,000 upfront and GBP 12,200 build recovery, that minimum gives approximately GBP 658.33/month over 24 months or GBP 488.89/month over 36 months, then GBP 150/month at this scale; provider fees and applicable taxes are separate and a final rounding adjustment applies.
 
-Illustration only: if all 200 players pay GBP 30 once monthly on standard UK cards, GBP 6,000 collected incurs GBP 130 at 1.5% + GBP 0.20 per payment; Billing at 0.7%, if used, adds GBP 42. Payment amount, frequency, payer count and card mix are not confirmed. Sources remain the Stripe pages cited in the specification.
+Illustration only: if all 200 players pay GBP 30 once monthly on standard UK cards, GBP 6,000 collected incurs GBP 130 at 1.5% + GBP 0.20 per payment; Billing at 0.7%, if used, adds GBP 42. Payment amount, frequency, payer count and card mix are not confirmed. Sources remain the Stripe pages cited in the cost analysis document.
 
 ## Function summary and remaining AI-assisted person-hours
 
