@@ -2,14 +2,14 @@
   "expo": {
     "name": "TeamHub",
     "slug": "team-hub-uk",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "teamhub",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "buildNumber": "33",
+      "buildNumber": "34",
       "supportsTablet": true,
       "bundleIdentifier": "com.joehodgson0.teamhub",
       "infoPlist": {
@@ -22,6 +22,7 @@
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true,
+      "versionCode": 23,
       "package": "com.joehodgson0.teamhub"
     },
     "web": {
@@ -57,7 +58,8 @@
       "eas": {
         "projectId": "ed10bc6f-85ab-46fc-a604-5e10a809e5e6"
       },
-      "apiUrl": "https://82e7b365-1a35-4433-9dd4-e760ea332ce1-00-ogty0682wx0s.janeway.replit.dev"
+      "apiUrl": "https://82e7b365-1a35-4433-9dd4-e760ea332ce1-00-ogty0682wx0s.janeway.replit.dev",
+      "productionApiUrl": "https://teamhubuk.net"
     },
     "owner": "joehodgson0",
     "runtimeVersion": "1.0.0",
