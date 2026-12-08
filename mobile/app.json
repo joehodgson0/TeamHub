@@ -9,11 +9,12 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "buildNumber": "37",
+      "buildNumber": "38",
       "supportsTablet": true,
       "bundleIdentifier": "com.joehodgson0.teamhub",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "TeamHub does not currently use the camera. This description is included because a linked iOS library references camera APIs."
       }
     },
     "android": {
