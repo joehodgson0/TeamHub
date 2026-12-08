@@ -18,7 +18,7 @@ export default function ClubManagerStatus() {
   const applications = query.data?.applications || [];
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => query.refetch()} />}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={async () => { await query.refetch(); }} />}>
       <Text style={styles.eyebrow}>Application tracking</Text>
       <Text style={styles.title}>Manager access status</Text>
       <Text style={styles.subtitle}>Your manager tools remain locked until an administrator approves an application.</Text>
