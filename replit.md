@@ -4,6 +4,11 @@
 
 TeamHub is a full-stack application designed for managing youth football clubs. It provides tools for coaches and parents to manage teams, track player attendance, schedule events (matches, training, tournaments), and facilitate communication. The project aims to streamline club operations with role-based access control, offering a web application, a mobile application (React Native/Expo), and a shared Express.js backend with a PostgreSQL database. The business vision is to empower youth sports organizations with efficient, integrated management tools, tapping into a market eager for streamlined administrative processes.
 
+## Git Workflow
+
+- Make updates directly on the repository's primary branch (`main` or `master`) unless the user explicitly requests another branch.
+- Do not push changes to a feature branch by default.
+
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
