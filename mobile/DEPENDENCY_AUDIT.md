@@ -2,16 +2,22 @@
 
 Reviewed November 10, 2026 with `npm audit --omit=dev`.
 
-## Applied compatible updates
+## Expo SDK upgrade
 
-- The two critical findings were `shell-quote` (through React Native's devtools tooling) and `tar` (through Expo CLI). Overrides now resolve to `1.12.0` and `7.5.22`.
-- High findings in `node-forge`, Expo's `@xmldom/xmldom` dependency, and PostCSS were addressed with `node-forge@1.4.3`, a scoped `@expo/plist` override to `@xmldom/xmldom@0.8.15`, and `postcss@8.5.32`.
-- A non-forced `npm audit fix` also updated compatible transitive packages in the lockfile.
-- `npm audit --omit=dev` now reports zero critical and four high findings.
+- Upgraded Expo to `~58.0.23` and Expo Router to `~58.0.30`, then aligned the SDK-managed native, web, and development packages.
+- The workspace now uses Node.js 22, which satisfies Expo SDK 58's minimum Node.js version.
+- `npx expo install --check` reports that dependencies are up to date.
+- Android, iOS, and web exports all pass. The SDK 54 Router/query-string advisory chain is no longer reported.
+- The previous `image-size` high advisory is also absent from the current audit after the SDK-aligned Metro update.
 
-## Remaining high findings
+## Current production audit
 
-- `expo-router@6.0.24`, `query-string@7.1.3`, and `decode-uri-component@0.2.2` are one related advisory chain. npm's proposed fix requires `expo-router@58.0.30`, a major jump from the SDK 54-compatible Router 6 line. Do not force this in isolation; address it with a coordinated Expo SDK upgrade and recheck the navigation flow.
-- Metro 0.83.3 uses `image-size@1.2.1`, which has a high-severity advisory. The patched `image-size@2.0.3` override was tested, but it causes Expo's all-platform export to fail with a `TypeError` while processing assets. Keep Metro's compatible version until a Metro update supports the patched major, then retry the export.
+`npm audit --omit=dev` reports **0 critical, 0 high, 8 moderate, and 0 low findings**.
 
-The remaining findings are recorded as pending compatibility work, not accepted as resolved. Re-run the production audit after Expo or Metro updates.
+Remaining moderate findings:
+
+- `@expo/cli`, `@expo/fingerprint`, and `expo`: advisories in their `glob`/`minimatch` dependency chain. npm suggests Expo `53.0.11`, which would downgrade the SDK and is not a compatible fix for this SDK 58 app.
+- `babel-plugin-module-resolver`, `glob`, and `minimatch`: glob cancellation and minimatch denial-of-service advisories. npm's suggested module-resolver version is a major downgrade to `5.0.0`; assess an SDK-compatible update separately.
+- `@expo/ngrok` and `uuid`: a moderate UUID buffer-bounds advisory; npm reports no available fix.
+
+The remaining moderate items are documented, not treated as resolved. Re-run the production audit after future Expo or Metro updates.
