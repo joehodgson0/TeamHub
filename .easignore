@@ -26,7 +26,6 @@ mobile/.metro-health-check*
 # Non-mobile workspace folders
 client
 server
-shared
 migrations
 Documentation
 attached_assets
