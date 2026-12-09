@@ -1,0 +1,37 @@
+# Dependencies & build outputs
+node_modules
+dist
+.DS_Store
+server/public
+vite.config.ts.*
+*.tar.gz
+.vs
+
+# Mobile local caches & build outputs
+mobile/node_modules
+mobile/.expo
+mobile/dist
+mobile/web-build
+mobile/.metro-health-check*
+
+# Replit environment caches and tooling
+.cache
+.config
+.local
+.upm
+.agents
+.vscode
+.github
+
+# Non-mobile workspace folders
+client
+server
+shared
+migrations
+Documentation
+attached_assets
+skills
+
+# Google Play service account keys
+teamhub-494016-*.json
+attached_assets/teamhub-494016-*.json
