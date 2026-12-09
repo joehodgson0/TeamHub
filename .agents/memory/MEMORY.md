@@ -10,3 +10,4 @@
 - [Post-merge database safety](post-merge-database-safety.md) — Keep automated merge setup away from database writes unless a safe migration path is explicitly configured.
 - [Club payment model](club-payment-model.md) — TeamHub absorbs processing costs, club commission is admin-configurable, and Stripe holds recipient bank details.
 - [Drizzle schema rollout safety](schema-rollout-safety.md) — Additive model columns can break existing `select()` queries until the migration runs; gate or isolate new state during rollout.
+- [Stripe iOS framework linkage](stripe-ios-linkage.md) — Stripe 0.82 needs dynamic frameworks for SPM; static Expo pods can use its temporary CocoaPods fallback.
