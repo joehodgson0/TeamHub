@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "teamhub",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "buildNumber": "38",
       "deploymentTarget": "16.4",
