@@ -3,8 +3,8 @@ name: Expo Swift import visibility
 description: Resolve Swift compiler errors when Expo modules use conflicting implicit import access levels.
 ---
 
-If Xcode reports an ambiguous implicit access level for `Expo` in TeamHub's app delegate, explicitly import Expo at the access level required by the app delegate's public API.
+Keep TeamHub's committed iOS native project aligned with its installed Expo SDK. Expo SDK 58's app delegate uses `internal import Expo`, conforms to `ExpoReactNativeFactoryProvider`, and starts the app through a scene delegate; the older `bindReactNativeFactory` API is gone.
 
-**Why:** The generated Expo modules provider can import Expo internally while the public app delegate exposes Expo types, making Swift's inferred import access level ambiguous.
+**Why:** The iOS directory is checked in, so Expo does not automatically regenerate app-delegate and scene-lifecycle code when the SDK changes. Blindly making the import `public` may suppress one compiler error while leaving the obsolete factory call or startup lifecycle broken.
 
-**How to apply:** For this specific error at the app delegate import, use `public import Expo` and rebuild with EAS; do not change framework linkage to address it.
+**How to apply:** Generate a temporary prebuild for the installed SDK and compare its AppDelegate, SceneDelegate, Info.plist, entitlements, and Xcode project entries. Preserve app-specific version, privacy, merchant, and Stripe settings when syncing.
