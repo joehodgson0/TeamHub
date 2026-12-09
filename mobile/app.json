@@ -10,6 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "buildNumber": "38",
+      "deploymentTarget": "16.4",
       "supportsTablet": true,
       "bundleIdentifier": "com.joehodgson0.teamhub",
       "infoPlist": {
@@ -22,7 +23,6 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true,
       "versionCode": 26,
       "package": "com.joehodgson0.teamhub"
     },
