@@ -7,6 +7,47 @@ async function throwIfResNotOk(res: Response) {
   }
 }
 
+const unauthenticatedPaths = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/user-session",
+  "/api/auth/logout-traditional",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+  "/api/csrf-token",
+  "/api/team-invitations/details",
+]);
+
+let redirectingAfterSessionExpiry = false;
+
+function getPathname(url: string) {
+  try {
+    return new URL(url, window.location.origin).pathname;
+  } catch {
+    return url.split("?")[0];
+  }
+}
+
+function shouldExpireSession(url: string) {
+  const path = getPathname(url);
+  return !unauthenticatedPaths.has(path) && !path.startsWith("/api/public/");
+}
+
+function expireBrowserSession() {
+  if (typeof window === "undefined" || redirectingAfterSessionExpiry) return;
+  redirectingAfterSessionExpiry = true;
+  queryClient.clear();
+
+  void fetch("/api/auth/logout-traditional", {
+    method: "POST",
+    credentials: "include",
+  }).catch(() => undefined);
+
+  if (window.location.pathname !== "/login") {
+    window.location.replace("/login?session-expired=1");
+  }
+}
+
 // Fetches and caches the CSRF token for the current page session
 let csrfTokenCache: string | null = null;
 async function getCsrfToken(): Promise<string> {
@@ -15,7 +56,7 @@ async function getCsrfToken(): Promise<string> {
     const res = await fetch("/api/csrf-token", { credentials: "include" });
     const data = await res.json();
     csrfTokenCache = data.csrfToken || "";
-    return csrfTokenCache;
+    return csrfTokenCache ?? "";
   } catch {
     return "";
   }
@@ -38,6 +79,9 @@ export async function apiRequest(
     credentials: "include",
   });
 
+  if (res.status === 401 && shouldExpireSession(url)) {
+    expireBrowserSession();
+  }
   await throwIfResNotOk(res);
   return res;
 }
@@ -48,12 +92,20 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(queryKey.join("/") as string, {
+    const url = queryKey.join("/") as string;
+    const res = await fetch(url, {
       credentials: "include",
     });
 
-    if (unauthorizedBehavior === "returnNull" && res.status === 401) {
-      return null;
+    if (res.status === 401) {
+      const isSessionCheck = getPathname(url) === "/api/auth/user-session";
+      if (isSessionCheck) {
+        if (queryClient.getQueryData(queryKey)) expireBrowserSession();
+        return null;
+      }
+
+      if (shouldExpireSession(url)) expireBrowserSession();
+      if (unauthorizedBehavior === "returnNull") return null;
     }
 
     await throwIfResNotOk(res);

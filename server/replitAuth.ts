@@ -40,6 +40,7 @@ export function getSession() {
     store: sessionStore,
     resave: false,
     saveUninitialized: false,
+    rolling: true,
     name: isProduction ? '__Host-session' : 'session', // __Host- prefix requires secure cookies
     cookie: {
       httpOnly: true,

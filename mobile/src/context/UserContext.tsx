@@ -1,6 +1,14 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { API_BASE_URL } from '@/lib/config';
 import { queryClient } from '@/lib/queryClient';
+import { installSessionFetchInterceptor } from '@/lib/sessionFetch';
+import {
+  notifySessionExpired,
+  registerSessionExpiryHandler,
+  resetSessionExpiry,
+} from '@/lib/sessionExpiry';
+
+installSessionFetchInterceptor();
 
 export interface User {
   id: string;
@@ -18,6 +26,7 @@ interface UserContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  sessionExpired: boolean;
   hasRole: (role: 'coach' | 'parent' | 'admin' | 'clubManager') => boolean;
   isCoach: boolean;
   isParent: boolean;
@@ -38,6 +47,25 @@ let isFetching = false;
 export function UserProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(cachedUser);
   const [isLoading, setIsLoading] = useState(!cachedUser);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  const handleSessionExpired = useCallback(() => {
+    cachedUser = null;
+    setUser(null);
+    setIsLoading(false);
+    setSessionExpired(true);
+    queryClient.clear();
+
+    void fetch(`${API_BASE_URL}/api/auth/logout-traditional`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => undefined);
+  }, []);
+
+  useEffect(
+    () => registerSessionExpiryHandler(handleSessionExpired),
+    [handleSessionExpired],
+  );
 
   const fetchUser = useCallback(async (forceRefresh = false) => {
     const startTime = Date.now();
@@ -67,8 +95,17 @@ export function UserProvider({ children }: { children: ReactNode }) {
       });
       
       if (!response.ok) {
-        cachedUser = null;
-        setUser(null);
+        if (response.status === 401) {
+          if (cachedUser) {
+            notifySessionExpired();
+            setIsLoading(false);
+            return;
+          }
+          cachedUser = null;
+          setUser(null);
+        } else if (!cachedUser) {
+          setUser(null);
+        }
         setIsLoading(false);
         return;
       }
@@ -79,6 +116,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
       
       cachedUser = newUser;
       setUser(newUser);
+      setSessionExpired(false);
+      resetSessionExpiry();
       console.log(`[UserContext] User fetched from server in ${Date.now() - startTime}ms`);
     } catch (error) {
       console.error('[UserContext] Error fetching user:', error);
@@ -90,6 +129,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   // Fetch user on mount only
   useEffect(() => {
+    // Session lookup is asynchronous; state updates occur after its request settles.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchUser();
   }, [fetchUser]);
 
@@ -106,6 +147,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
     // Clear all cached data to prevent stale data between user sessions
     cachedUser = null;
     setUser(null);
+    setSessionExpired(false);
+    resetSessionExpiry();
     queryClient.clear();
   }, []);
 
@@ -150,6 +193,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     user,
     isAuthenticated: !!user,
     isLoading,
+    sessionExpired,
     hasRole: (role: 'coach' | 'parent' | 'admin' | 'clubManager') => user?.roles?.includes(role) ?? false,
     isCoach: user?.roles?.includes('coach') ?? false,
     isParent: user?.roles?.includes('parent') ?? false,
@@ -159,7 +203,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
     updateUserRoles,
     setActiveClub,
     refreshUser,
-  }), [user, isLoading, logout, updateUserRoles, setActiveClub, refreshUser]);
+  }), [user, isLoading, sessionExpired, logout, updateUserRoles, setActiveClub, refreshUser]);
 
   return (
     <UserContext.Provider value={contextValue}>
