@@ -5,6 +5,9 @@
   "license": "MIT",
   "scripts": {
     "dev": "NODE_ENV=development tsx server/index.ts",
+    "dev:tidi": "vite --mode tidi --host 0.0.0.0 --port 5174",
+    "build:tidi": "vite build --mode tidi",
+    "test:brand": "tsx --test shared/brand.test.ts server/userResponse.test.ts",
     "devwin": "SET NODE_ENV=development&& SET DATABASE_URL=postgresql://postgres:postgres@localhost:5432/teamhub&& SET SESSION_SECRET=your_session_secret&& tsx server/index.ts",
     "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
     "start": "NODE_ENV=production node dist/index.js",

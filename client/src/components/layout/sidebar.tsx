@@ -2,6 +2,7 @@ import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
+import { isTidiBrand } from "@/brand/product";
 import {
   LayoutDashboard,
   Building,
@@ -56,6 +57,15 @@ export default function Sidebar() {
               ))}
             </select>
           </div>
+        )}
+        {isTidiBrand && (
+          <Button
+            variant="ghost"
+            className="w-full justify-start px-3"
+            onClick={() => setLocation("/home")}
+          >
+            Academy site
+          </Button>
         )}
         {navigationItems
           .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager")))

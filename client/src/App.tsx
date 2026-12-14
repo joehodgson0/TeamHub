@@ -1,5 +1,7 @@
+import { lazy, Suspense } from "react";
 import { Switch, Route } from "wouter";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { productName } from "@/brand/product";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { queryClient } from "./lib/queryClient";
@@ -41,7 +43,7 @@ function Router() {
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/10 to-secondary/10">
         <div className="text-center space-y-4">
           <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="text-muted-foreground">Loading TeamHub...</p>
+          <p className="text-muted-foreground">Loading {productName}...</p>
         </div>
       </div>
     );
@@ -111,12 +113,22 @@ function Router() {
   );
 }
 
+const TidiRouter = import.meta.env.VITE_BRAND === "tidi"
+  ? lazy(() => import("@/brand/tidi/TidiRouter"))
+  : null;
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
-        <Router />
+        {TidiRouter ? (
+          <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><p className="text-muted-foreground">Loading {productName}...</p></div>}>
+            <TidiRouter />
+          </Suspense>
+        ) : (
+          <Router />
+        )}
       </TooltipProvider>
     </QueryClientProvider>
   );

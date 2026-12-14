@@ -6,6 +6,7 @@ import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
 import { initializeStripeConnect } from "./stripeClient";
+import { TIDI_PRODUCTION_ORIGINS } from "@shared/brand";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -61,8 +62,12 @@ const allowedOrigins = [
   // Local development
   'http://localhost:3000',
   'http://localhost:5000',
+  'http://localhost:5174',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5000',
+  'http://127.0.0.1:5174',
+  ...TIDI_PRODUCTION_ORIGINS,
+  ...(process.env.CORS_EXTRA_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean),
 ].filter(Boolean) as string[];
 
 app.use(cors({
@@ -88,7 +93,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'stripe-signature']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Brand', 'stripe-signature']
 }));
 
 // Raw body handling for Stripe webhooks (must be before express.json())
@@ -99,7 +104,12 @@ app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
 // CSRF protection for state-changing requests
-const csrfProtection = csrf({ cookie: true });
+const crossSiteSessions = process.env.SESSION_CROSS_SITE === "true";
+const csrfProtection = csrf({
+  cookie: crossSiteSessions
+    ? { httpOnly: true, sameSite: "none", secure: true }
+    : true,
+});
 app.use((req, res, next) => {
   // Skip CSRF entirely for these cases:
   // 1. Mobile app requests (no origin or specific header)

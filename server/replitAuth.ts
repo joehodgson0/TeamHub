@@ -34,6 +34,7 @@ export function getSession() {
   });
 
   const isProduction = process.env.NODE_ENV === 'production';
+  const crossSite = process.env.SESSION_CROSS_SITE === "true";
 
   return session({
     secret: process.env.SESSION_SECRET!,
@@ -44,8 +45,8 @@ export function getSession() {
     name: isProduction ? '__Host-session' : 'session', // __Host- prefix requires secure cookies
     cookie: {
       httpOnly: true,
-      secure: isProduction, // Only require HTTPS in production
-      sameSite: 'lax',
+      secure: isProduction || crossSite,
+      sameSite: crossSite ? "none" : "lax",
       maxAge: sessionTtl,
     },
   });

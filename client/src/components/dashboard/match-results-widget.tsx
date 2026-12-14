@@ -53,7 +53,7 @@ export default function MatchResultsWidget() {
       <CardHeader>
         <CardTitle className="flex items-center space-x-2">
           <Trophy className="w-5 h-5 text-primary" />
-          <span>Recent Results2</span>
+          <span>Recent Results</span>
         </CardTitle>
       </CardHeader>
       <CardContent>
