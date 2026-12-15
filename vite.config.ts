@@ -5,6 +5,7 @@ import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 
 export default defineConfig(async ({ mode }) => {
   const isTidi = mode === "tidi";
+  const isStandaloneWebsite = mode === "teamhub" || isTidi;
   const apiPort = process.env.PORT || "5000";
 
   return {
@@ -43,7 +44,10 @@ export default defineConfig(async ({ mode }) => {
       ? { publicDir: path.resolve(import.meta.dirname, "client/public-tidi") }
       : {}),
     build: {
-      outDir: path.resolve(import.meta.dirname, isTidi ? "dist/tidi" : "dist/public"),
+      outDir: path.resolve(
+        import.meta.dirname,
+        isStandaloneWebsite ? `dist/${mode}` : "dist/public",
+      ),
       emptyOutDir: true,
     },
     server: {

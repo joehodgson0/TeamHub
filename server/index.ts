@@ -21,6 +21,11 @@ function log(message: string, source = "express") {
 }
 
 const app = express();
+const appRole = process.env.APP_ROLE || "combined";
+
+app.get("/healthz", (_req, res) => {
+  res.json({ healthy: true, role: appRole });
+});
 
 // Security middleware
 app.use(helmet({
@@ -278,6 +283,15 @@ function setupProductionBuild() {
       const { setupVite } = await import("./vite");
       await setupVite(app, server);
       console.log('[startup] Vite development server ready');
+    } else if (appRole === "api") {
+      console.log('[startup] API-only deployment; static website serving is disabled');
+      app.use((req, res) => {
+        res.status(404).json({
+          message: req.path.startsWith("/api")
+            ? "API route not found"
+            : "This deployment serves the TeamHub API only.",
+        });
+      });
     } else {
       console.log('[startup] Setting up static file serving for production...');
       setupProductionBuild();

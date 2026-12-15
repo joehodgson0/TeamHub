@@ -11,7 +11,8 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function getApplicationUrl(): string {
+function getApplicationUrl(preferredUrl?: string): string {
+  if (preferredUrl) return preferredUrl.replace(/\/$/, "");
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.NODE_ENV === "production") return "https://team-hub-uk.replit.app";
@@ -59,7 +60,7 @@ TeamHub`;
   return { text, html };
 }
 
-export async function requestPasswordReset(email: string): Promise<void> {
+export async function requestPasswordReset(email: string, preferredAppUrl?: string): Promise<void> {
   const normalizedEmail = email.trim().toLowerCase();
   const [user] = await db
     .select()
@@ -79,7 +80,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
     expiresAt: new Date(Date.now() + TOKEN_TTL_MS),
   });
 
-  const resetUrl = `${getApplicationUrl()}/reset-password?token=${encodeURIComponent(token)}`;
+  const resetUrl = `${getApplicationUrl(preferredAppUrl)}/reset-password?token=${encodeURIComponent(token)}`;
   const appResetUrl = `teamhub://reset-password?token=${encodeURIComponent(token)}`;
   const content = buildResetEmail(resetUrl, user.firstName);
   content.html = content.html.replace(

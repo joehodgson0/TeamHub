@@ -15,7 +15,8 @@ export class TrialistRequestError extends Error {
   }
 }
 
-function getApplicationUrl() {
+function getApplicationUrl(preferredUrl?: string) {
+  if (preferredUrl) return preferredUrl.replace(/\/$/, "");
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.NODE_ENV === "production") return "https://team-hub-uk.replit.app";
@@ -160,6 +161,7 @@ export async function reviewTrialistRequest(params: {
   requestId: string;
   userId: string;
   decision: "approve" | "reject";
+  appUrl?: string;
 }) {
   const [request] = await db.select().from(trialistRequests)
     .where(eq(trialistRequests.id, params.requestId))
@@ -209,7 +211,7 @@ export async function reviewTrialistRequest(params: {
 
   try {
     const inviterName = [reviewer.firstName, reviewer.lastName].filter(Boolean).join(" ") || reviewer.email || "A team coach";
-    const webUrl = `${getApplicationUrl()}/team-invite?token=${encodeURIComponent(token)}`;
+    const webUrl = `${getApplicationUrl(params.appUrl)}/team-invite?token=${encodeURIComponent(token)}`;
     const appUrl = `teamhub://team-invite?token=${encodeURIComponent(token)}`;
     const safeTeamName = team.name.replace(/[\r\n]+/g, " ").trim();
     const text = `${inviterName} approved your family's request to trial with ${safeTeamName} on TeamHub. Sign in or create an account using ${request.email}, then add your child's details to accept.\n\nAccept invitation: ${webUrl}\nOpen in the TeamHub app: ${appUrl}\n\nThis single-use link expires in 7 days.`;

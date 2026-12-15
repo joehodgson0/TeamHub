@@ -14,6 +14,11 @@ export const TIDI_PRODUCTION_ORIGINS = [
   "https://www.tidisportsacademy.co.uk",
 ] as const;
 
+export const TEAMHUB_PRODUCTION_ORIGINS = [
+  "https://teamhubuk.net",
+  "https://www.teamhubuk.net",
+] as const;
+
 const PRIVATE_FIELD_NAMES = [
   "medical",
   "medicalNotes",

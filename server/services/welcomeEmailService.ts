@@ -4,14 +4,15 @@ import { getEmailProvider } from "../email";
 import { users } from "@shared/schema";
 import { buildWelcomeEmail } from "../email/welcome-template";
 
-function getApplicationUrl() {
+function getApplicationUrl(preferredUrl?: string) {
+  if (preferredUrl) return preferredUrl.replace(/\/$/, "");
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.NODE_ENV === "production") return "https://team-hub-uk.replit.app";
   return "http://localhost:5000";
 }
 
-export async function sendWelcomeEmailOnce(userId: string): Promise<boolean> {
+export async function sendWelcomeEmailOnce(userId: string, preferredAppUrl?: string): Promise<boolean> {
   const claimedAt = new Date();
   const [user] = await db
     .update(users)
@@ -23,7 +24,7 @@ export async function sendWelcomeEmailOnce(userId: string): Promise<boolean> {
 
   const result = await getEmailProvider().sendEmail({
     to: user.email,
-    ...buildWelcomeEmail(user.firstName, getApplicationUrl()),
+    ...buildWelcomeEmail(user.firstName, getApplicationUrl(preferredAppUrl)),
   });
 
   if (!result.success) {

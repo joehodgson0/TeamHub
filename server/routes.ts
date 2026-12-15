@@ -32,6 +32,7 @@ import { userWithoutSecret } from "./userResponse";
 import { cancelClubFeeAssignment, createClubFeePlan, deactivateClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
 import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
 import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./services/trialistAccessPolicy";
+import { registerSessionHandoffRoutes } from "./sessionHandoffRoutes";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -77,6 +78,7 @@ function canRequestPasswordReset(key: string): boolean {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup Replit Auth - referenced from javascript_log_in_with_replit blueprint
   await setupAuth(app);
+  registerSessionHandoffRoutes(app);
   registerBrandRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
