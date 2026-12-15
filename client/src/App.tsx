@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Switch, Route } from "wouter";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { productName } from "@/brand/product";
@@ -29,6 +29,56 @@ import NotFound from "@/pages/not-found";
 import TeamInvite from "@/pages/team-invite";
 import ClubManagerApply from "@/pages/club-manager-apply";
 import ClubManagerStatus from "@/pages/club-manager-status";
+
+function WebsiteSessionHandoff({ token }: { token: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    window.history.replaceState(
+      {},
+      document.title,
+      `${window.location.pathname}${window.location.search}`,
+    );
+
+    let active = true;
+    void fetch("/api/auth/session-handoff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ token }),
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error("Sign-in handoff failed");
+        queryClient.clear();
+        window.location.replace("/");
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  if (failed) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <div className="max-w-md text-center">
+          <h1 className="text-xl font-semibold">Sign-in could not be completed</h1>
+          <p className="mt-2 text-muted-foreground">The sign-in link expired or was already used. Please sign in again.</p>
+          <a className="mt-5 inline-block text-primary underline" href="/login">Return to sign in</a>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center p-6">
+      <p className="text-muted-foreground">Finishing sign-in…</p>
+    </main>
+  );
+}
 
 function Router() {
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -118,16 +168,26 @@ const TidiRouter = import.meta.env.VITE_BRAND === "tidi"
   : null;
 
 function App() {
+  const handoffToken = typeof window === "undefined"
+    ? null
+    : new URLSearchParams(window.location.hash.slice(1)).get("session_handoff");
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Toaster />
-        {TidiRouter ? (
-          <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><p className="text-muted-foreground">Loading {productName}...</p></div>}>
-            <TidiRouter />
-          </Suspense>
+        {handoffToken ? (
+          <WebsiteSessionHandoff token={handoffToken} />
         ) : (
-          <Router />
+          <>
+            <Toaster />
+            {TidiRouter ? (
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><p className="text-muted-foreground">Loading {productName}...</p></div>}>
+                <TidiRouter />
+              </Suspense>
+            ) : (
+              <Router />
+            )}
+          </>
         )}
       </TooltipProvider>
     </QueryClientProvider>

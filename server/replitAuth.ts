@@ -15,9 +15,11 @@ import {
   WEBSITE_HANDOFF_TTL_MS,
 } from "./sessionHandoff";
 import {
+  getForwardedRequestOrigin,
   getApiPublicOrigin,
   getWebsiteOriginFromRequest,
   isAllowedWebsiteOrigin,
+  normaliseOrigin,
 } from "./websiteOrigins";
 
 // Allow both email/password and Replit OAuth in all environments
@@ -130,11 +132,21 @@ export async function setupAuth(app: Express) {
   app.get("/api/login", (req, res, next) => {
     const apiOrigin = getApiPublicOrigin();
     const websiteOrigin = getWebsiteOriginFromRequest(req);
+    const forwardedOrigin = getForwardedRequestOrigin(req);
 
     // Start OIDC on the API's own origin so the OIDC state cookie is
     // first-party. The callback then hands the authenticated session to the
     // requesting website through a short-lived, one-use encrypted token.
-    if (websiteOrigin && apiOrigin && websiteOrigin !== apiOrigin.origin) {
+    if (
+      apiOrigin &&
+      forwardedOrigin &&
+      forwardedOrigin !== apiOrigin &&
+      !isAllowedWebsiteOrigin(forwardedOrigin)
+    ) {
+      return res.status(403).send("The sign-in website is not allowed.");
+    }
+
+    if (websiteOrigin && apiOrigin && websiteOrigin !== apiOrigin) {
       const loginUrl = new URL("/api/login", apiOrigin);
       loginUrl.searchParams.set("returnTo", websiteOrigin);
       return res.redirect(302, loginUrl.toString());
@@ -144,9 +156,10 @@ export async function setupAuth(app: Express) {
       return res.status(503).send("API_PUBLIC_URL must be configured for website sign-in.");
     }
 
-    const requestedReturnTo = typeof req.query.returnTo === "string"
+    const rawReturnTo = typeof req.query.returnTo === "string"
       ? req.query.returnTo
       : undefined;
+    const requestedReturnTo = rawReturnTo ? normaliseOrigin(rawReturnTo) || undefined : undefined;
     const storedReturnTo = (req.session as any).websiteAuthReturnTo as string | undefined;
     const storedReturnExpiresAt = (req.session as any).websiteAuthReturnExpiresAt as number | undefined;
     const returnTo = requestedReturnTo || (
@@ -155,7 +168,7 @@ export async function setupAuth(app: Express) {
         : undefined
     );
 
-    if (requestedReturnTo && !isAllowedWebsiteOrigin(requestedReturnTo)) {
+    if (rawReturnTo && (!requestedReturnTo || !isAllowedWebsiteOrigin(requestedReturnTo))) {
       return res.status(400).send("The requested sign-in website is not allowed.");
     }
 

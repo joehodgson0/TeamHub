@@ -4,11 +4,12 @@ import {
   TIDI_PRODUCTION_ORIGINS,
 } from "@shared/brand";
 
-function normaliseOrigin(value: string | undefined): string | null {
+export function normaliseOrigin(value: string | undefined): string | null {
   if (!value) return null;
   try {
     const url = new URL(value);
     if (url.origin === "null") return null;
+    if (url.username || url.password) return null;
     if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
       return null;
     }
@@ -61,6 +62,14 @@ export function getWebsiteOriginFromRequest(req: Request): string | null {
   return forwardedOrigin && getAllowedWebsiteOrigins().has(forwardedOrigin)
     ? forwardedOrigin
     : null;
+}
+
+export function getForwardedRequestOrigin(req: Request): string | null {
+  const forwardedHost = req.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host = forwardedHost || req.get("host");
+  const protocol = forwardedProto || req.protocol;
+  return host && protocol ? normaliseOrigin(`${protocol}://${host}`) : null;
 }
 
 export function getApiPublicOrigin(): string | null {

@@ -26,15 +26,20 @@ npm run build:tidi
 
 Output is `dist/tidi`. The TeamHub build is unchanged: `npm run build` still writes `dist/public`.
 
-## Deploying on its own domain
+## Independent production deployment
 
-Host `dist/tidi` at the TiDI domain. Point `VITE_API_ORIGIN` at the TeamHub API before `npm run build:tidi` (see `.env.tidi`). On the API set:
+For the production setup, use the deployment steps in
+[Independent TeamHub and TiDI deployments](./Independent_Deployments.md).
+Both websites run a small same-origin API proxy and forward requests to one
+shared API deployment. This keeps browser session cookies first-party; do not
+set `SESSION_CROSS_SITE=true`.
 
-- `CORS_EXTRA_ORIGINS` to any extra TiDI origins. `https://tidisportsacademy.co.uk` and `https://www.tidisportsacademy.co.uk` are already allowed.
-- `SESSION_CROSS_SITE=true` so the session cookie is `SameSite=None; Secure`. Use this only for a separate HTTPS domain. Leave it unset when the site is served from the same origin as the API.
-
-`GET /api/public/brand` returns a public presentation profile from the caller’s Origin or Host. It does not read club data. A `clubId` query value is ignored, and a brand header cannot grant access to another club.
+`GET /api/public/brand` returns a public presentation profile from the caller’s
+Origin or Host. It does not read club data. A `clubId` query value is ignored,
+and a brand header cannot grant access to another club.
 
 ## Brand flag
 
-`VITE_BRAND=tidi` (set by `.env.tidi` when Vite runs with `--mode tidi`) switches the public pages, colours and product name. The TeamHub build does not set that flag, so its routes and copy stay as they are.
+`VITE_BRAND=tidi` (set by `.env.tidi` when Vite runs with `--mode tidi`)
+switches the public pages, colours and product name. The TeamHub build uses
+`.env.teamhub`; the regular full-stack build remains unchanged.

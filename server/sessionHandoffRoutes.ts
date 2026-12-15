@@ -15,6 +15,7 @@ const HANDOFF_SESSION_FIELDS = [
   "websiteAuthHandoffOrigin",
   "websiteAuthHandoffExpiresAt",
   "websiteAuthReturnTo",
+  "websiteAuthReturnExpiresAt",
 ];
 
 function regenerateSession(req: Request): Promise<void> {
