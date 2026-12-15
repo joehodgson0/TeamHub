@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ArrowDownLeft, ArrowUpRight, ReceiptText, RotateCw } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { productName } from "@/brand/product";
 
 type Row = Record<string, any>;
 const rows = (value: any, keys: string[]): Row[] => {
@@ -71,6 +72,6 @@ export default function Payments() {
         {refundQuery.isLoading ? <div className="h-28 animate-pulse rounded-lg bg-muted" /> : refundQuery.isError ? <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-destructive/5 p-4 text-sm"><span className="text-destructive">Refund requests could not be loaded.</span><Button size="sm" variant="outline" onClick={() => refundQuery.refetch()}>Retry</Button></div> : refunds.length === 0 ? <div className="rounded-xl border border-dashed p-10 text-center"><ArrowDownLeft className="mx-auto mb-3 h-8 w-8 text-primary" /><p className="font-semibold">No refund requests yet</p><p className="mt-1 text-sm text-muted-foreground">If a payment is eligible, start a request from its history entry.</p></div> : refunds.map((refund) => <div key={refund.id} className="flex flex-col gap-3 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{pound(refund.amount)} refund</h3><Badge className={`capitalize ${badgeClass(refund.status)}`}>{refund.status || "pending"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">Payment {refund.paymentId} · {refund.destinationLabel || "Destination not specified"}</p>{refund.decisionNote && <p className="mt-1 text-sm">{refund.decisionNote}</p>}</div><p className="text-xs text-muted-foreground">{refund.createdAt ? new Date(refund.createdAt).toLocaleDateString("en-GB") : ""}</p></div>)}
       </CardContent></Card></TabsContent>
     </Tabs>
-    <p className="text-xs text-muted-foreground">TeamHub's payment and refund flows in this environment are simulated for development and testing only.</p>
+    <p className="text-xs text-muted-foreground">{productName}&apos;s payment and refund flows in this environment are simulated for development and testing only.</p>
   </div>;
 }

@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation, useSearch } from "wouter";
 import { queryClient } from "@/lib/queryClient";
+import { authShellClass, isTidiBrand, productName } from "@/brand/product";
 
 export default function Login() {
   const [, navigate] = useLocation();
@@ -101,12 +102,12 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/10 to-secondary/10 flex items-center justify-center p-4">
+    <div className={authShellClass}>
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl text-center">Sign In</CardTitle>
           <CardDescription className="text-center">
-            Enter your email and password to access TeamHub
+            Enter your email and password to access {productName}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -167,6 +168,12 @@ export default function Login() {
               </Link>
             </div>
             
+            {isTidiBrand ? (
+              <p className="text-center text-sm text-muted-foreground">
+                Google sign-in is not enabled for the TiDI domain yet. Use email and password until Joe confirms the Google setup.
+              </p>
+            ) : (
+            <>
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
                 <span className="w-full border-t" />
@@ -196,7 +203,9 @@ export default function Login() {
               </svg>
               Continue with Google
             </Button>
-            
+            </>
+            )}
+
             <div className="text-center">
               <Link href="/">
                 <Button variant="ghost" className="w-full" data-testid="button-back">

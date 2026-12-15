@@ -10,6 +10,7 @@ import type { Club } from "@shared/schema";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
+import { productName } from "@/brand/product";
 import { Link } from "wouter";
 
 export default function Club() {
@@ -76,7 +77,7 @@ export default function Club() {
         </Card>
       ) : (
         <section className="space-y-3">
-           <div><h2 className="text-xl font-bold">Your clubs</h2><p className="text-sm text-muted-foreground">Set each club’s commission from 0% to 100%. TeamHub absorbs Stripe processing fees.</p></div>
+           <div><h2 className="text-xl font-bold">Your clubs</h2><p className="text-sm text-muted-foreground">Set each club’s commission from 0% to 100%. {productName} absorbs Stripe processing fees.</p></div>
           {clubs.map((club) => (
             <Card key={club.id} className="overflow-hidden">
               <CardHeader className="pb-2">

@@ -27,9 +27,13 @@ import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
 import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
+import { registerBrandRoutes } from "./brandRoutes";
+import { userWithoutSecret } from "./userResponse";
 import { cancelClubFeeAssignment, createClubFeePlan, deactivateClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
 import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
 import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./services/trialistAccessPolicy";
+import { registerSessionHandoffRoutes } from "./sessionHandoffRoutes";
+import { getWebsiteOriginFromRequest } from "./websiteOrigins";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -75,6 +79,8 @@ function canRequestPasswordReset(key: string): boolean {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup Replit Auth - referenced from javascript_log_in_with_replit blueprint
   await setupAuth(app);
+  registerSessionHandoffRoutes(app);
+  registerBrandRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
@@ -89,7 +95,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     ) === true;
   };
 
-  const getAppBaseUrl = (): string => {
+  const getAppBaseUrl = (req?: any): string => {
+    const websiteOrigin = req ? getWebsiteOriginFromRequest(req) : null;
+    if (websiteOrigin) return websiteOrigin;
+
     const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
     const developmentUrl = configuredDomain
       ? `https://${configuredDomain}`
@@ -267,14 +276,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       
       const user = await storage.upsertUser(userData);
-      await sendWelcomeEmailOnce(user.id).catch((error) => {
+      await sendWelcomeEmailOnce(user.id, getWebsiteOriginFromRequest(req) || undefined).catch((error) => {
         console.error("[welcome-email] Registration succeeded but welcome email processing failed:", error);
       });
       
       // Create session by setting req.user for traditional auth
       req.session.userId = user.id;
       
-      res.json({ success: true, user: { ...user, password: undefined } });
+      res.json({ success: true, user: userWithoutSecret(user) });
     } catch (error) {
       console.error('Register error:', error);
       res.status(500).json({ success: false, error: 'Failed to register user' });
@@ -311,7 +320,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Create session
       req.session.userId = user.id;
 
-      res.json({ success: true, user: { ...user, password: undefined } });
+      res.json({ success: true, user: userWithoutSecret(user) });
     } catch (error) {
       console.error('Login error:', error);
       res.status(500).json({ success: false, error: 'Database connection error. Please try again.' });
@@ -331,7 +340,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(429).json({ success: false, error: "Too many requests. Please try again later." });
       }
 
-      await requestPasswordReset(parsed.data.email);
+      await requestPasswordReset(parsed.data.email, getWebsiteOriginFromRequest(req) || undefined);
       return res.json({ success: true, message: genericMessage });
     } catch (error) {
       console.error("Forgot password error:", error);
@@ -457,7 +466,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: 'Unauthorized' });
       }
       
-      res.json({ ...user, password: undefined });
+      res.json(userWithoutSecret(user));
     } catch (error) {
       console.error('Get user session error:', error);
       res.status(500).json({ success: false, error: 'Failed to fetch user' });
@@ -469,7 +478,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       const user = await storage.getUser(userId);
-      res.json(user);
+      res.json(userWithoutSecret(user));
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -533,7 +542,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId = created.id;
         user = created;
         req.session.userId = created.id;
-        await sendWelcomeEmailOnce(created.id).catch((error) => {
+        await sendWelcomeEmailOnce(created.id, getWebsiteOriginFromRequest(req) || undefined).catch((error) => {
           console.error("[welcome-email] Manager application account created but email processing failed:", error);
         });
       }
@@ -625,7 +634,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const hasMembership = user.clubMemberships?.some((membership) => membership.clubId === club.id);
     if (!isAdmin && !hasMembership) return res.status(403).json({ success: false, error: "You do not belong to this club" });
     const updated = await storage.updateUser(userId, { activeClubId: club.id });
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: userWithoutSecret(updated) });
   });
 
   // Session-based role update for username/password users
@@ -638,7 +647,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.session.userId;
       const result = await updateClubRoleSelection(userId, req.body?.roles);
       if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user });
+      res.json({ success: true, user: userWithoutSecret(result.user) });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -654,7 +663,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const result = await updateClubRoleSelection(userId, req.body?.roles);
       if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user });
+      res.json({ success: true, user: userWithoutSecret(result.user) });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -677,7 +686,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const result = await associateUserWithClub(userId, clubCode);
       if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user, clubName: result.clubName });
+      res.json({ success: true, user: userWithoutSecret(result.user), clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -696,7 +705,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const result = await associateUserWithClub(userId, clubCode);
       if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user, clubName: result.clubName });
+      res.json({ success: true, user: userWithoutSecret(result.user), clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -891,6 +900,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: parsed.data.role,
         invitedBy: userId,
         inviterName,
+        appUrl: getWebsiteOriginFromRequest(req) || undefined,
       });
       res.status(201).json({ success: true, expiresAt: invitation.expiresAt });
     } catch (error) {
@@ -998,6 +1008,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         requestId: request.id,
         userId,
         decision: body.data.decision,
+        appUrl: getWebsiteOriginFromRequest(req) || undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) {
@@ -3015,7 +3026,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const user = await storage.getUser(userId);
       if (!user?.email) return res.status(400).json({ success: false, error: "Manager email is required" });
-      const baseUrl = getAppBaseUrl();
+      const baseUrl = getAppBaseUrl(req);
       const clubId = encodeURIComponent(req.params.clubId);
       const link = await createClubStripeOnboardingLink({
         clubId: req.params.clubId,

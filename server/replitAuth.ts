@@ -1,6 +1,7 @@
 // Replit Auth integration - referenced from javascript_log_in_with_replit blueprint
 import * as client from "openid-client";
 import { Strategy, type VerifyFunction } from "openid-client/passport";
+import { randomBytes } from "node:crypto";
 
 import passport from "passport";
 import session from "express-session";
@@ -9,6 +10,17 @@ import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { storage } from "./storage";
 import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
+import {
+  createWebsiteSessionHandoff,
+  WEBSITE_HANDOFF_TTL_MS,
+} from "./sessionHandoff";
+import {
+  getForwardedRequestOrigin,
+  getApiPublicOrigin,
+  getWebsiteOriginFromRequest,
+  isAllowedWebsiteOrigin,
+  normaliseOrigin,
+} from "./websiteOrigins";
 
 // Allow both email/password and Replit OAuth in all environments
 const hasReplitDomains = !!process.env.REPLIT_DOMAINS;
@@ -34,6 +46,7 @@ export function getSession() {
   });
 
   const isProduction = process.env.NODE_ENV === 'production';
+  const crossSite = process.env.SESSION_CROSS_SITE === "true";
 
   return session({
     secret: process.env.SESSION_SECRET!,
@@ -44,8 +57,8 @@ export function getSession() {
     name: isProduction ? '__Host-session' : 'session', // __Host- prefix requires secure cookies
     cookie: {
       httpOnly: true,
-      secure: isProduction, // Only require HTTPS in production
-      sameSite: 'lax',
+      secure: isProduction || crossSite,
+      sameSite: crossSite ? "none" : "lax",
       maxAge: sessionTtl,
     },
   });
@@ -64,15 +77,12 @@ function updateUserSession(
 async function upsertUser(
   claims: any,
 ) {
-  const user = await storage.upsertUser({
+  await storage.upsertUser({
     id: claims["sub"],
     email: claims["email"],
     firstName: claims["first_name"],
     lastName: claims["last_name"],
     profileImageUrl: claims["profile_image_url"],
-  });
-  await sendWelcomeEmailOnce(user.id).catch((error) => {
-    console.error("[welcome-email] OAuth sign-up succeeded but welcome email processing failed:", error);
   });
 }
 
@@ -120,10 +130,61 @@ export async function setupAuth(app: Express) {
   passport.deserializeUser((user: Express.User, cb) => cb(null, user));
 
   app.get("/api/login", (req, res, next) => {
-    passport.authenticate(`replitauth:${req.hostname}`, {
+    const apiOrigin = getApiPublicOrigin();
+    const websiteOrigin = getWebsiteOriginFromRequest(req);
+    const forwardedOrigin = getForwardedRequestOrigin(req);
+
+    // Start OIDC on the API's own origin so the OIDC state cookie is
+    // first-party. The callback then hands the authenticated session to the
+    // requesting website through a short-lived, one-use encrypted token.
+    if (
+      apiOrigin &&
+      forwardedOrigin &&
+      forwardedOrigin !== apiOrigin &&
+      !isAllowedWebsiteOrigin(forwardedOrigin)
+    ) {
+      return res.status(403).send("The sign-in website is not allowed.");
+    }
+
+    if (websiteOrigin && apiOrigin && websiteOrigin !== apiOrigin) {
+      const loginUrl = new URL("/api/login", apiOrigin);
+      loginUrl.searchParams.set("returnTo", websiteOrigin);
+      return res.redirect(302, loginUrl.toString());
+    }
+
+    if (websiteOrigin && !apiOrigin && process.env.NODE_ENV === "production") {
+      return res.status(503).send("API_PUBLIC_URL must be configured for website sign-in.");
+    }
+
+    const rawReturnTo = typeof req.query.returnTo === "string"
+      ? req.query.returnTo
+      : undefined;
+    const requestedReturnTo = rawReturnTo ? normaliseOrigin(rawReturnTo) || undefined : undefined;
+    const storedReturnTo = (req.session as any).websiteAuthReturnTo as string | undefined;
+    const storedReturnExpiresAt = (req.session as any).websiteAuthReturnExpiresAt as number | undefined;
+    const returnTo = requestedReturnTo || (
+      storedReturnTo && storedReturnExpiresAt && storedReturnExpiresAt > Date.now()
+        ? storedReturnTo
+        : undefined
+    );
+
+    if (rawReturnTo && (!requestedReturnTo || !isAllowedWebsiteOrigin(requestedReturnTo))) {
+      return res.status(400).send("The requested sign-in website is not allowed.");
+    }
+
+    const beginAuthentication = () => passport.authenticate(`replitauth:${req.hostname}`, {
       prompt: "login consent",
       scope: ["openid", "email", "profile", "offline_access"],
     })(req, res, next);
+
+    if (!returnTo) return beginAuthentication();
+
+    (req.session as any).websiteAuthReturnTo = returnTo;
+    (req.session as any).websiteAuthReturnExpiresAt = Date.now() + 10 * 60 * 1000;
+    return req.session.save((error) => {
+      if (error) return next(error);
+      beginAuthentication();
+    });
   });
 
   app.get("/api/callback", (req, res, next) => {
@@ -142,8 +203,42 @@ export async function setupAuth(app: Express) {
         const claims = (req.user as any)?.claims;
         if (claims?.sub) {
           (req.session as any).userId = claims.sub;
+          const preferredWebsite = (req.session as any).websiteAuthReturnTo as string | undefined;
+          await sendWelcomeEmailOnce(claims.sub, preferredWebsite).catch((error) => {
+            console.error("[welcome-email] OAuth sign-up succeeded but welcome email processing failed:", error);
+          });
         }
         
+        const returnTo = (req.session as any).websiteAuthReturnTo as string | undefined;
+        const returnExpiresAt = (req.session as any).websiteAuthReturnExpiresAt as number | undefined;
+        delete (req.session as any).websiteAuthReturnTo;
+        delete (req.session as any).websiteAuthReturnExpiresAt;
+
+        if (returnTo && returnExpiresAt && returnExpiresAt > Date.now() && isAllowedWebsiteOrigin(returnTo)) {
+          const nonce = randomBytes(32).toString("base64url");
+          const expiresAt = Date.now() + WEBSITE_HANDOFF_TTL_MS;
+          (req.session as any).websiteAuthHandoffNonce = nonce;
+          (req.session as any).websiteAuthHandoffOrigin = returnTo;
+          (req.session as any).websiteAuthHandoffExpiresAt = expiresAt;
+
+          return req.session.save((saveError) => {
+            if (saveError) return next(saveError);
+            try {
+              const token = createWebsiteSessionHandoff({
+                sessionId: req.sessionID,
+                nonce,
+                origin: returnTo,
+                expiresAt,
+              }, process.env.SESSION_SECRET!);
+              const destination = new URL("/", returnTo);
+              destination.hash = `session_handoff=${token}`;
+              return res.redirect(302, destination.toString());
+            } catch (handoffError) {
+              return next(handoffError);
+            }
+          });
+        }
+
         return res.redirect("/");
       });
     })(req, res, next);

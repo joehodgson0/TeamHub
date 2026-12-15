@@ -41,6 +41,31 @@
             "envFile": "${workspaceFolder}/.env.local",
             "sourceMaps": true,
             "restart": true
+        },
+        {
+            "name": "TiDI Web Server",
+            "type": "node",
+            "request": "launch",
+            "runtimeExecutable": "npm",
+            "runtimeArgs": ["run", "dev:tidi"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "internalConsoleOptions": "neverOpen",
+            "serverReadyAction": {
+                "pattern": "http://localhost:5174",
+                "uriFormat": "http://localhost:5174",
+                "action": "openExternally"
+            }
+        }
+    ],
+    "compounds": [
+        {
+            "name": "TeamHub + TiDI",
+            "configurations": [
+                "TeamHub Web Server",
+                "TiDI Web Server"
+            ],
+            "stopAll": true
         }
     ]
 }

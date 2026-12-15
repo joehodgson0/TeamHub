@@ -1,4 +1,5 @@
 import { useAuth } from "@/hooks/use-auth";
+import { isTidiBrand, productShortName } from "@/brand/product";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,10 +30,14 @@ export default function Header() {
     <header className="bg-card border-b border-border h-16 flex items-center justify-between px-6" data-testid="header">
       <div className="flex items-center space-x-4">
         <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center">
-            <span className="text-primary-foreground font-bold">T</span>
-          </div>
-          <span className="font-bold text-lg" data-testid="text-app-name">TeamHub</span>
+          {isTidiBrand ? (
+            <img src="/crest.webp" alt="" className="h-9 w-8 object-contain" />
+          ) : (
+            <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center">
+              <span className="text-primary-foreground font-bold">T</span>
+            </div>
+          )}
+          <span className="font-bold text-lg" data-testid="text-app-name">{productShortName}</span>
         </div>
         {club && (
           <div className="text-sm text-muted-foreground" data-testid="text-club-name">
