@@ -3026,6 +3026,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true, ...link });
     } catch (error) {
       const code = error instanceof Error ? error.message : "STRIPE_ONBOARDING_FAILED";
+      const details = error && typeof error === "object"
+        ? error as Record<string, unknown>
+        : {};
+      const safeString = (value: unknown) => typeof value === "string" && value.length <= 200
+        ? value
+        : undefined;
+      console.error("[stripe-connect] Payout onboarding failed", {
+        code: /^[A-Z0-9_]+$/.test(code) ? code : undefined,
+        type: safeString(details.type),
+        stripeCode: safeString(details.code),
+        statusCode: typeof details.statusCode === "number" ? details.statusCode : undefined,
+        parameter: safeString(details.param),
+        requestId: safeString(details.requestId),
+      });
       res.status(paymentErrorStatus(error)).json({
         success: false,
         error: code === "STRIPE_PAYMENTS_DISABLED"

@@ -424,7 +424,10 @@ export async function createClubStripeOnboardingLink(input: {
         card_payments: { requested: true },
         transfers: { requested: true },
       },
-      business_profile: { name: club.name },
+      business_profile: {
+        name: club.name,
+        product_description: "Youth football club membership and participation fees.",
+      },
       metadata: { teamHubClubId: input.clubId },
     }, {
       idempotencyKey: `teamhub-connect-${mode}-${input.clubId}`,
