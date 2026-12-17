@@ -249,8 +249,8 @@ function MyFees() {
                onCancel={() => setStripePayment(null)}
                onComplete={async () => {
                  setStripePayment(null);
-                 await queryClient.invalidateQueries({ queryKey: ["/api/fees/mine"] });
-                 await queryClient.invalidateQueries({ queryKey: ["/api/payments/history"] });
+                 await queryClient.invalidateQueries({ queryKey: ["/api/fees/mine"], refetchType: "all" });
+                 await queryClient.invalidateQueries({ queryKey: ["/api/payments/history"], refetchType: "all" });
                }}
              />
            </Elements>

@@ -20,9 +20,9 @@ const pound = (amount: number) => `£${((Number(amount) || 0) / 100).toFixed(2)}
 const badgeClass = (status?: string) => ["completed", "succeeded", "approved", "refunded"].includes(status || "") ? "bg-primary/10 text-primary border-0" : ["failed", "rejected"].includes(status || "") ? "bg-destructive/10 text-destructive border-0" : "bg-amber-100 text-amber-800 border-0";
 
 export default function Payments() {
-  const paymentQuery = useQuery({ queryKey: ["/api/payments/history"] });
+  const paymentQuery = useQuery({ queryKey: ["/api/payments/history"], refetchOnMount: true });
   const mockStatusQuery = useQuery({ queryKey: ["/api/payments/mock-methods"] });
-  const refundQuery = useQuery({ queryKey: ["/api/payments/refund-requests/mine"] });
+  const refundQuery = useQuery({ queryKey: ["/api/payments/refund-requests/mine"], refetchOnMount: true });
   const { hasRole } = useAuth();
   const isCoach = hasRole("coach");
   const payments = rows(paymentQuery.data, ["payments", "paymentHistory"]);
