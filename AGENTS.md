@@ -148,6 +148,22 @@ server-authorized flow.
 Changes should be covered at the lowest useful level, with special emphasis on server
 authorization and financial behavior.
 
+- Describe each changed behavior in terms of the actor, the conditions that matter,
+  and the observable result. Use the nearest journey in
+  [TeamHub scenarios](Documentation/TeamHub_Scenarios_mvp_v1.md) as a starting point.
+- For a bug fix, where practical, first reproduce the defect with a focused test.
+  Confirm it fails for the reported reason, apply the fix, and rerun the same test.
+- Name tests after the behavior they demonstrate. Use synthetic fixtures and assert
+  the exact values that distinguish correct behavior. For example, given a fee of
+  1,000 pence, delivering the same verified 300-pence payment twice must leave
+  700 pence outstanding.
+- For a manual check, record the setup once, then give the action and expected result
+  for each acceptance criterion. For example, give a test parent two dependants in
+  one upcoming event. Change one dependant's availability on web, reopen the event
+  on mobile, and verify both the updated value and the sibling's original value.
+  At handoff, identify which checks ran and what was observed. Use synthetic data
+  in any screenshots or other evidence.
+
 At minimum, test:
 
 - unauthenticated requests are rejected;
@@ -163,6 +179,11 @@ Before handing off a change, run the relevant type check, lint, tests, and produ
 build. Report the exact commands and results, including anything skipped.
 
 ## Change discipline
+
+Use [TeamHub feature delivery](skills/teamhub-feature-delivery/SKILL.md) when
+refining a feature or delivering a change across clients and the API.
+Use [precise, concrete tests](skills/precise-concrete-tests/SKILL.md) when writing
+or reviewing a regression test.
 
 - Read the relevant product document and nearby implementation before editing.
 - Preserve unrelated work in a dirty worktree.
