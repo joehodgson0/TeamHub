@@ -74,6 +74,7 @@ async function upsertUser(
   await sendWelcomeEmailOnce(user.id).catch((error) => {
     console.error("[welcome-email] OAuth sign-up succeeded but welcome email processing failed:", error);
   });
+  return user;
 }
 
 export async function setupAuth(app: Express) {
@@ -96,10 +97,18 @@ export async function setupAuth(app: Express) {
     tokens: client.TokenEndpointResponse & client.TokenEndpointResponseHelpers,
     verified: passport.AuthenticateCallback
   ) => {
-    const user = {};
-    updateUserSession(user, tokens);
-    await upsertUser(tokens.claims());
-    verified(null, user);
+    try {
+      const user: any = {};
+      updateUserSession(user, tokens);
+      const dbUser = await upsertUser(tokens.claims());
+      if (dbUser?.id) {
+        user.claims = { ...user.claims, sub: dbUser.id };
+      }
+      verified(null, user);
+    } catch (error) {
+      console.error("[auth] OAuth verify failed:", error);
+      verified(error as Error);
+    }
   };
 
   for (const domain of process.env
