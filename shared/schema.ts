@@ -343,6 +343,27 @@ export const clubStripeAccounts = pgTable(
   ],
 );
 
+// New Stripe Connect accounts configured for direct charges, Stripe-collected fees,
+// and Stripe-managed negative-balance liability. Legacy Express accounts remain
+// in club_stripe_accounts for existing destination-charge history.
+export const clubDirectStripeAccounts = pgTable(
+  "club_direct_stripe_accounts",
+  {
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    chargesEnabled: boolean("charges_enabled").notNull().default(false),
+    payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    detailsSubmitted: boolean("details_submitted").notNull().default(false),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.mode] }),
+    uniqueIndex("IDX_club_direct_stripe_accounts_account").on(table.stripeAccountId),
+    check("club_direct_stripe_accounts_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
 // Stripe Customer IDs are kept separate per mode; payment credentials remain with Stripe.
 export const stripeCustomers = pgTable(
   "stripe_customers",
@@ -356,6 +377,23 @@ export const stripeCustomers = pgTable(
     primaryKey({ columns: [table.userId, table.mode] }),
     uniqueIndex("IDX_stripe_customers_customer").on(table.stripeCustomerId),
     check("stripe_customers_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
+// Saved PaymentMethods used with direct charges belong to a customer scoped to a club account.
+export const stripeConnectedCustomers = pgTable(
+  "stripe_connected_customers",
+  {
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    stripeCustomerId: varchar("stripe_customer_id").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.mode, table.stripeAccountId] }),
+    uniqueIndex("IDX_stripe_connected_customers_customer").on(table.stripeCustomerId),
+    check("stripe_connected_customers_mode_check", sql`${table.mode} in ('test', 'live')`),
   ],
 );
 
@@ -864,6 +902,8 @@ export const payments = pgTable("payments", {
   paymentMode: varchar("payment_mode").$type<PaymentMode>().notNull().default("test"),
   providerSessionId: varchar("provider_session_id").notNull(),
   providerPaymentId: varchar("provider_payment_id"),
+  stripeAccountId: varchar("stripe_account_id"),
+  chargeType: varchar("charge_type"),
   status: varchar("status").notNull().default("pending"), // pending, succeeded, failed, refunded
   paidByUserId: varchar("paid_by_user_id").notNull(),
   receiptUrl: varchar("receipt_url"),
@@ -871,11 +911,14 @@ export const payments = pgTable("payments", {
   commissionBps: integer("commission_bps").notNull().default(0),
   platformFeeAmount: integer("platform_fee_amount").notNull().default(0),
   clubNetAmount: integer("club_net_amount").notNull().default(0),
+  stripeProcessingFeeAmount: integer("stripe_processing_fee_amount").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
   check("payments_assignment_target_check", sql`(${table.feeAssignmentId} is not null) <> (${table.memberFeeAssignmentId} is not null)`),
   check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
   check("payments_mode_check", sql`${table.paymentMode} in ('test', 'live')`),
+  check("payments_charge_type_check", sql`${table.chargeType} is null or ${table.chargeType} in ('direct', 'destination')`),
+  check("payments_stripe_fee_check", sql`${table.stripeProcessingFeeAmount} >= 0`),
 ]);
 
 export const mockPaymentMethods = pgTable(
