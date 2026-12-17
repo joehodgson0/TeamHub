@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 function RootLayoutNav() {
-  const { isAuthenticated, user, isLoading } = useUser();
+  const { isAuthenticated, user, isLoading, sessionExpired } = useUser();
   const segments = useSegments();
   const router = useRouter();
 
@@ -21,13 +21,13 @@ function RootLayoutNav() {
     if (inTeamInvite) {
       return;
     } else if (!isAuthenticated && !inAuthGroup) {
-      router.replace('/(auth)/landing');
+      router.replace(sessionExpired ? '/(auth)/login' : '/(auth)/landing');
     } else if (isAuthenticated && !user?.roles?.length && inTabsGroup) {
       router.replace('/(auth)/role-selection');
     } else if (isAuthenticated && user?.roles?.length && !inTabsGroup && !inClubManagerFlow) {
       router.replace('/(tabs)');
     }
-  }, [isAuthenticated, user, segments, isLoading]);
+  }, [isAuthenticated, user, segments, isLoading, sessionExpired]);
 
   if (isLoading) {
     return (

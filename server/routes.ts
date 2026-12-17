@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { z } from "zod";
 import { storage } from "./storage";
-import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, createFeeEnrollmentSchema, roleSelectionSchema, createFeePlanSchema, mockPaymentMethodTypeEnum, updateClubCommissionSchema } from "@shared/schema";
+import { insertMatchResultSchema, createFeeSchema, upsertFeeScheduleSchema, createFeeEnrollmentSchema, roleSelectionSchema, createFeePlanSchema, mockPaymentMethodTypeEnum, updateClubCommissionSchema, createTrialistRequestSchema, reviewTrialistRequestSchema } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import bcrypt from "bcryptjs";
 import { getStripePublicConfig } from "./stripeClient";
@@ -15,19 +15,21 @@ import {
   getClubStripeAccountStatus,
   issueStripeRefundRequest,
 } from "./payments/stripe-connect-service";
-import { processStripeWebhook } from "./payments/stripe-webhooks";
+import { processStripeConnectWebhook, processStripeWebhook } from "./payments/stripe-webhooks";
 import { buildInstallmentPlan, determineFeeType } from "./services/feeCalculator";
 import { sendReminderForAssignment, runFeeReminderSweepNow } from "./services/feeReminderService";
 import { requestPasswordReset, resetPassword } from "./services/passwordResetService";
 import { isSameDependentIdentity } from "./services/dependentIdentity";
 import { buildWeeklyEventTimes, MAX_EVENT_REPEAT_WEEKS } from "@shared/event-duration";
 import { acceptTeamInvitation, getTeamInvitation, sendTeamInvitation } from "./services/teamInvitationService";
+import { acceptTrialistInvitation, createTrialistRequest, getEligibleTrialistTeams, getMyTrialistRequests, getTeamTrialistRequests, getTrialistInvitation, getTrialistPlayerIds, getTrialistRequestById, reviewTrialistRequest, TrialistRequestError } from "./services/trialistRequestService";
 import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
 import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
 import { cancelClubFeeAssignment, createClubFeePlan, deactivateClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
 import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
+import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./services/trialistAccessPolicy";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -40,6 +42,10 @@ function maskEmail(email: string): string {
   const [localPart, domain] = email.split("@");
   if (!localPart || !domain) return "the invited email address";
   return `${localPart.slice(0, 1)}${"*".repeat(Math.max(3, localPart.length - 1))}@${domain}`;
+}
+
+function isMissingTrialistSchema(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "42P01");
 }
 
 function canSendTeamInvitation(userId: string): boolean {
@@ -893,11 +899,126 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/trialist-invitations/mine", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const user = await storage.getUser(userId);
+      if (!canParentRequestTrialistInvite(user?.roles)) {
+        return res.status(403).json({ success: false, error: "Only parents can request a trialist invitation" });
+      }
+      const [teams, requests] = await Promise.all([
+        getEligibleTrialistTeams(userId),
+        getMyTrialistRequests(userId),
+      ]);
+      res.json({ success: true, teams, requests });
+    } catch (error) {
+      if (isMissingTrialistSchema(error)) {
+        return res.status(503).json({ success: false, error: "Trialist invitations need a development database update before they can be used." });
+      }
+      console.error("Get parent trialist requests failed");
+      res.status(500).json({ success: false, error: "Failed to load trialist requests" });
+    }
+  });
+
+  app.post("/api/teams/:teamId/trialist-invitations", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const teamId = z.string().trim().min(1).max(128).safeParse(req.params.teamId);
+      const body = createTrialistRequestSchema.safeParse(req.body);
+      if (!teamId.success || !body.success) {
+        return res.status(400).json({ success: false, error: "Enter a valid team and family email address" });
+      }
+      const user = await storage.getUser(userId);
+      if (!canParentRequestTrialistInvite(user?.roles)) {
+        return res.status(403).json({ success: false, error: "Only parents can request a trialist invitation" });
+      }
+      if (!canSendTeamInvitation(userId)) {
+        return res.status(429).json({ success: false, error: "Too many requests. Try again later." });
+      }
+      const request = await createTrialistRequest({
+        teamId: teamId.data,
+        userId,
+        email: body.data.email,
+      });
+      res.status(201).json({ success: true, request });
+    } catch (error) {
+      if (isMissingTrialistSchema(error)) {
+        return res.status(503).json({ success: false, error: "Trialist invitations need a development database update before they can be used." });
+      }
+      if (error instanceof TrialistRequestError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
+      console.error("Create parent trialist request failed");
+      res.status(500).json({ success: false, error: "Failed to submit trialist request" });
+    }
+  });
+
+  app.get("/api/teams/:teamId/trialist-invitations", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const teamId = z.string().trim().min(1).max(128).safeParse(req.params.teamId);
+      if (!teamId.success) return res.status(400).json({ success: false, error: "Invalid team" });
+      const user = await storage.getUser(userId);
+      if (!canCoachReviewTrialistInvite(user?.roles, user?.teamIds, teamId.data)) {
+        return res.status(403).json({ success: false, error: "Only this team's coaches can review trialist requests" });
+      }
+      const requests = await getTeamTrialistRequests(teamId.data);
+      res.json({ success: true, requests });
+    } catch (error) {
+      if (isMissingTrialistSchema(error)) {
+        return res.status(503).json({ success: false, error: "Trialist invitations need a development database update before they can be used." });
+      }
+      console.error("Get coach trialist requests failed");
+      res.status(500).json({ success: false, error: "Failed to load trialist requests" });
+    }
+  });
+
+  app.post("/api/trialist-invitations/:requestId/review", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const requestId = z.string().uuid().safeParse(req.params.requestId);
+      const body = reviewTrialistRequestSchema.safeParse(req.body);
+      if (!requestId.success || !body.success) {
+        return res.status(400).json({ success: false, error: "Invalid trialist review request" });
+      }
+      const user = await storage.getUser(userId);
+      if (!user?.roles?.includes("coach")) {
+        return res.status(403).json({ success: false, error: "Only coaches can review trialist requests" });
+      }
+      const request = await getTrialistRequestById(requestId.data);
+      if (!request) return res.status(404).json({ success: false, error: "Trialist request not found" });
+      if (!canCoachReviewTrialistInvite(user.roles, user.teamIds, request.teamId)) {
+        return res.status(403).json({ success: false, error: "Only this team's coaches can review trialist requests" });
+      }
+      const result = await reviewTrialistRequest({
+        requestId: request.id,
+        userId,
+        decision: body.data.decision,
+      });
+      res.json({ success: true, ...result });
+    } catch (error) {
+      if (isMissingTrialistSchema(error)) {
+        return res.status(503).json({ success: false, error: "Trialist invitations need a development database update before they can be used." });
+      }
+      if (error instanceof TrialistRequestError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
+      res.status(502).json({
+        success: false,
+        error: "The invitation email could not be sent. The request is still awaiting coach review.",
+      });
+    }
+  });
+
   app.get("/api/team-invitations/details", async (req, res) => {
     try {
       const token = typeof req.query.token === "string" ? req.query.token : "";
       if (!/^[a-f0-9]{64}$/.test(token)) return res.status(400).json({ success: false, error: "Invalid invitation link" });
-      const result = await getTeamInvitation(token);
+      const result = await getTeamInvitation(token) || await getTrialistInvitation(token);
       if (!result) return res.status(404).json({ success: false, error: "This invitation is invalid, expired, or has already been used" });
       res.json({
         success: true,
@@ -905,6 +1026,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           email: maskEmail(result.invitation.email),
           role: result.invitation.role,
           expiresAt: result.invitation.expiresAt,
+          isTrialist: "isTrialist" in result.invitation && result.invitation.isTrialist === true,
           team: { id: result.team.id, name: result.team.name, ageGroup: result.team.ageGroup },
         },
       });
@@ -921,7 +1043,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const token = typeof req.body?.token === "string" ? req.body.token : "";
       if (!/^[a-f0-9]{64}$/.test(token)) return res.status(400).json({ success: false, error: "Invalid invitation link" });
-      const invitation = await getTeamInvitation(token);
+      const regularInvitation = await getTeamInvitation(token);
+      const trialistInvitation = regularInvitation ? null : await getTrialistInvitation(token);
+      const invitation = regularInvitation || trialistInvitation;
       if (!invitation) return res.status(404).json({ success: false, error: "This invitation is invalid, expired, or has already been used" });
 
       let dependentName: string | undefined;
@@ -936,18 +1060,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         dependentDateOfBirth = parsed.data.dependentDateOfBirth;
       }
 
-      const accepted = await acceptTeamInvitation({
-        token,
-        userId,
-        dependentName,
-        dependentDateOfBirth,
-      });
+      const accepted = trialistInvitation
+        ? await acceptTrialistInvitation({
+            token,
+            userId,
+            dependentName: dependentName || "",
+            dependentDateOfBirth: dependentDateOfBirth || new Date(0),
+          })
+        : await acceptTeamInvitation({ token, userId, dependentName, dependentDateOfBirth });
       res.json({
         success: true,
         role: accepted.role,
         team: accepted.team,
         player: accepted.player,
         linkedExistingDependent: accepted.linkedExistingDependent,
+        isTrialist: Boolean(trialistInvitation),
       });
     } catch (error) {
       console.error("Accept team invitation error:", error);
@@ -1329,7 +1456,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const players = await storage.getPlayersByTeamId(teamId);
-      res.json({ success: true, players });
+      const trialistPlayerIds = new Set(await getTrialistPlayerIds(teamId));
+      res.json({
+        success: true,
+        players: players.map((player) => ({ ...player, isTrialist: trialistPlayerIds.has(player.id) })),
+      });
     } catch (error) {
       console.error("Get players by team error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch players" });
@@ -2805,6 +2936,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ? "This club has not finished setting up payouts."
           : code === "CLUB_PAYOUTS_NOT_READY"
             ? "This club’s Stripe payout setup is still being verified."
+            : code === "CLUB_STRIPE_ACCOUNT_REONBOARDING_REQUIRED"
+              ? "This club needs to finish its updated Stripe setup before it can accept payments."
             : code === "PAYMENT_ALREADY_IN_PROGRESS"
               ? "A payment is already in progress for this fee."
               : code.startsWith("FEE_")
@@ -2895,6 +3028,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true, ...link });
     } catch (error) {
       const code = error instanceof Error ? error.message : "STRIPE_ONBOARDING_FAILED";
+      const details = error && typeof error === "object"
+        ? error as Record<string, unknown>
+        : {};
+      const safeString = (value: unknown) => typeof value === "string" && value.length <= 200
+        ? value
+        : undefined;
+      console.error("[stripe-connect] Payout onboarding failed", {
+        code: /^[A-Z0-9_]+$/.test(code) ? code : undefined,
+        type: safeString(details.type),
+        stripeCode: safeString(details.code),
+        statusCode: typeof details.statusCode === "number" ? details.statusCode : undefined,
+        parameter: safeString(details.param),
+        requestId: safeString(details.requestId),
+      });
       res.status(paymentErrorStatus(error)).json({
         success: false,
         error: code === "STRIPE_PAYMENTS_DISABLED"
@@ -2979,6 +3126,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Stripe webhook processing failed:", code);
       const status = code.includes("signature") || code.includes("WEBHOOK_MODE_MISMATCH") ? 400 : 500;
       res.status(status).json({ error: "Stripe webhook processing failed" });
+    }
+  });
+
+  app.post("/api/webhooks/stripe/connect", async (req: any, res) => {
+    try {
+      const signature = req.headers["stripe-signature"];
+      if (!signature) return res.status(400).json({ error: "Missing stripe-signature header" });
+      const normalizedSignature = Array.isArray(signature) ? signature[0] : signature;
+      const rawBody = req.rawBody || req.body;
+      if (!Buffer.isBuffer(rawBody)) {
+        return res.status(400).json({ error: "Stripe Connect webhook requires the raw request body" });
+      }
+      const result = await processStripeConnectWebhook(rawBody, normalizedSignature);
+      res.json(result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_CONNECT_WEBHOOK_FAILED";
+      console.error("[stripe-connect] Connect webhook processing failed:", code);
+      const status = code.includes("WEBHOOK_SECRET_MISSING")
+        ? 503
+        : code.includes("signature") || code.includes("WEBHOOK_MODE_MISMATCH")
+          ? 400
+          : 500;
+      res.status(status).json({ error: "Stripe Connect webhook processing failed" });
     }
   });
 

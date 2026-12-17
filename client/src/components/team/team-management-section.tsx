@@ -18,6 +18,8 @@ import { Users, Edit, Plus, Building, Info, CheckCircle, XCircle, UserRoundCog, 
 import CreateTeamModal from "@/components/modals/create-team-modal";
 import EditTeamModal from "@/components/modals/edit-team-modal";
 import ManageGuardiansDialog from "@/components/modals/manage-guardians-dialog";
+import TrialistInviteSection from "@/components/team/trialist-invite-section";
+import TrialistRequestsPanel from "@/components/team/trialist-requests-panel";
 
 export default function TeamManagementSection() {
   const { user, hasRole, associateWithClub } = useAuth();
@@ -264,6 +266,7 @@ export default function TeamManagementSection() {
             </div>
           </div>
         )}
+        {isCoach && <TrialistRequestsPanel teamId={team.id} />}
 
         {/* Players List */}
         {playersLoading ? (
@@ -285,7 +288,10 @@ export default function TeamManagementSection() {
                   className="flex items-center justify-between text-xs p-2 bg-background/50 rounded"
                   data-testid={`player-item-${team.id}-${player.id}`}
                 >
-                  <span className="font-medium">{player.name}</span>
+                  <span className="flex items-center gap-2 font-medium">
+                    {player.name}
+                    {player.isTrialist && <Badge variant="secondary">Trialist</Badge>}
+                  </span>
                   <div className="flex items-center space-x-2 text-muted-foreground">
                     <Button
                       type="button"
@@ -421,6 +427,8 @@ export default function TeamManagementSection() {
           </CardContent>
         </Card>
       )}
+
+      {isParent && <TrialistInviteSection />}
 
       {/* Teams Management - Only for Coaches */}
       {isCoach && (

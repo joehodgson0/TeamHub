@@ -1,6 +1,13 @@
 import { Tabs } from 'expo-router';
 import { memo, useCallback, useMemo } from 'react';
 import { LayoutDashboard, Calendar, MessageSquare, Settings, PoundSterling } from 'lucide-react-native';
+import type { ColorValue } from 'react-native';
+
+type TabIconProps = { color: ColorValue; size: number };
+
+function toIconColor(color: ColorValue): string {
+  return typeof color === 'string' ? color : '#6B7280';
+}
 
 // Pre-create stable icon components to prevent re-renders
 const DashboardIcon = memo(({ color, size }: { color: string; size: number }) => (
@@ -28,20 +35,20 @@ function TabsLayout() {
   }), []);
 
   // Stable icon callbacks
-  const renderDashboardIcon = useCallback(({ color, size }: { color: string; size: number }) => (
-    <DashboardIcon color={color} size={size} />
+  const renderDashboardIcon = useCallback(({ color, size }: TabIconProps) => (
+    <DashboardIcon color={toIconColor(color)} size={size} />
   ), []);
-  const renderEventsIcon = useCallback(({ color, size }: { color: string; size: number }) => (
-    <EventsIcon color={color} size={size} />
+  const renderEventsIcon = useCallback(({ color, size }: TabIconProps) => (
+    <EventsIcon color={toIconColor(color)} size={size} />
   ), []);
-  const renderPostsIcon = useCallback(({ color, size }: { color: string; size: number }) => (
-    <PostsIcon color={color} size={size} />
+  const renderPostsIcon = useCallback(({ color, size }: TabIconProps) => (
+    <PostsIcon color={toIconColor(color)} size={size} />
   ), []);
-  const renderFeesIcon = useCallback(({ color, size }: { color: string; size: number }) => (
-    <FeesIcon color={color} size={size} />
+  const renderFeesIcon = useCallback(({ color, size }: TabIconProps) => (
+    <FeesIcon color={toIconColor(color)} size={size} />
   ), []);
-  const renderSettingsIcon = useCallback(({ color, size }: { color: string; size: number }) => (
-    <SettingsIcon color={color} size={size} />
+  const renderSettingsIcon = useCallback(({ color, size }: TabIconProps) => (
+    <SettingsIcon color={toIconColor(color)} size={size} />
   ), []);
 
   return (

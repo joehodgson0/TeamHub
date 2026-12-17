@@ -11,6 +11,7 @@ export default function Login() {
   const [, navigate] = useLocation();
   const search = useSearch();
   const inviteToken = new URLSearchParams(search).get("invite");
+  const sessionExpired = new URLSearchParams(search).get("session-expired") === "1";
   const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
   
@@ -109,6 +110,14 @@ export default function Login() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {sessionExpired && (
+            <div
+              role="alert"
+              className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              Your session expired. Please sign in again.
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>

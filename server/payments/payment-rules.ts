@@ -6,6 +6,46 @@ export type PaymentLedgerStatus =
   | "refunded"
   | "cancelled";
 
+export type StripeChargeType = "direct" | "destination";
+
+export function buildDirectPaymentIntentParams(input: {
+  amount: number;
+  currency: string;
+  customerId?: string;
+  receiptEmail?: string;
+  saveForLater: boolean;
+  platformFeeAmount: number;
+  description: string;
+  metadata: Record<string, string>;
+}) {
+  return {
+    amount: input.amount,
+    currency: input.currency,
+    ...(input.customerId ? { customer: input.customerId } : {}),
+    ...(input.receiptEmail ? { receipt_email: input.receiptEmail } : {}),
+    payment_method_types: ["card"],
+    ...(input.saveForLater ? { setup_future_usage: "off_session" as const } : {}),
+    ...(input.platformFeeAmount > 0 ? { application_fee_amount: input.platformFeeAmount } : {}),
+    description: input.description,
+    metadata: input.metadata,
+  };
+}
+
+export function buildStripeRefundParams(input: {
+  chargeType: StripeChargeType;
+  paymentIntentId: string;
+  amount: number;
+  requestId: string;
+}) {
+  return {
+    payment_intent: input.paymentIntentId,
+    amount: input.amount,
+    refund_application_fee: true,
+    ...(input.chargeType === "destination" ? { reverse_transfer: true } : {}),
+    metadata: { teamHubRefundRequestId: input.requestId },
+  };
+}
+
 export function calculateCommission(amount: number, commissionBps: number) {
   const platformFeeAmount = Math.min(
     amount,

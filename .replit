@@ -1,9 +1,10 @@
-modules = ["nodejs-20", "web", "node", "typescript", "javascript", "python-base-3.13", "postgresql-16"]
+modules = ["web", "node", "typescript", "javascript", "python-base-3.13", "nodejs-22", "postgresql-16"]
 run = "npm run dev"
 hidden = [".config", ".git", "generated-icon.png", "node_modules", "dist"]
 
 [nix]
 channel = "stable-24_05"
+packages = ["stripe-cli"]
 
 [deployment]
 deploymentTarget = "autoscale"
@@ -64,6 +65,7 @@ integrations = ["javascript_database:1.0.0", "javascript_log_in_with_replit:1.0.
 [userenv.production]
 APP_URL = "https://teamhubuk.net"
 EXPO_PUBLIC_API_URL = "https://team-hub-uk.replit.app"
+PAYMENT_MODE = "live"
 
 [userenv.development]
 PAYMENT_MODE = "test"

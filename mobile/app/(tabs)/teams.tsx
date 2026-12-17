@@ -5,11 +5,14 @@ import { useUser } from '@/context/UserContext';
 import { API_BASE_URL } from '@/lib/config';
 import { refreshAllVisibleData } from '@/lib/queryKeys';
 import CreateTeamModal from '@/components/modals/CreateTeamModal';
-import { apiRequest } from '@/lib/queryClient';
+import { apiRequest, queryClient } from '@/lib/queryClient';
+import TrialistInviteSection from '@/components/teams/TrialistInviteSection';
+import TrialistRequestsPanel from '@/components/teams/TrialistRequestsPanel';
 
 export default function Teams() {
   const { user, refreshUser } = useUser();
   const isCoach = user?.roles?.includes('coach');
+  const isParent = user?.roles?.includes('parent');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [clubCode, setClubCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
@@ -23,7 +26,10 @@ export default function Teams() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await refreshAllVisibleData();
+    await Promise.all([
+      refreshAllVisibleData(),
+      queryClient.invalidateQueries({ queryKey: ['/api/trialist-invitations/mine'] }),
+    ]);
     setRefreshing(false);
   };
 
@@ -200,7 +206,10 @@ export default function Teams() {
             <Text style={styles.playersTitle}>Players:</Text>
             {teamPlayers.map((player: any) => (
               <View key={player.id} style={styles.playerItem}>
-                <Text style={styles.playerName}>{player.name}</Text>
+                <View style={styles.playerTitleRow}>
+                  <Text style={styles.playerName}>{player.name}</Text>
+                  {player.isTrialist && <Text style={styles.trialistTag}>Trialist</Text>}
+                </View>
                 <TouchableOpacity
                   style={styles.manageParentsButton}
                   onPress={() => {
@@ -214,11 +223,25 @@ export default function Teams() {
             ))}
           </View>
         )}
+        <TrialistRequestsPanel teamId={team.id} />
       </View>
     );
   };
 
   if (!isCoach) {
+    if (isParent) {
+      return (
+        <ScrollView
+          style={styles.container}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        >
+          <View style={styles.content}>
+            <Text style={styles.title}>Teams</Text>
+            <TrialistInviteSection />
+          </View>
+        </ScrollView>
+      );
+    }
     return (
       <View style={styles.container}>
         <View style={styles.content}>
@@ -274,7 +297,7 @@ export default function Teams() {
             <View style={styles.demoInfo}>
               <Text style={styles.demoTitle}>Demo Information</Text>
               <Text style={styles.demoText}>• Club: Hilly Fielders FC</Text>
-              <Text style={styles.demoText}>• Valid codes start with "1" (e.g., "1ABC2345")</Text>
+              <Text style={styles.demoText}>• Valid codes start with &quot;1&quot; (e.g., &quot;1ABC2345&quot;)</Text>
               <Text style={styles.demoText}>• Invalid codes show error message</Text>
             </View>
           </View>
@@ -292,6 +315,7 @@ export default function Teams() {
         }
       >
         <View style={styles.content}>
+          {isParent && <TrialistInviteSection />}
           {clubData?.club && (
             <View style={styles.clubInfo}>
               <Text style={styles.clubLabel}>Club</Text>
@@ -638,6 +662,22 @@ const styles = StyleSheet.create({
   playerName: {
     fontSize: 14,
     fontWeight: '500',
+  },
+  playerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  trialistTag: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#047857',
+    backgroundColor: '#ecfdf5',
+    overflow: 'hidden',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
   },
   playerPosition: {
     fontSize: 12,

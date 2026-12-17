@@ -117,8 +117,13 @@ function MyFees() {
   const mockEnabled = (methodsQuery.data as AnyRecord | undefined)?.enabled === true;
   const paymentConfig = paymentConfigQuery.data as AnyRecord | undefined;
   const stripePromise = useMemo(
-    () => paymentConfig?.publishableKey ? loadStripe(paymentConfig.publishableKey) : null,
-    [paymentConfig?.publishableKey],
+    () => paymentConfig?.publishableKey
+      ? loadStripe(
+          paymentConfig.publishableKey,
+          stripePayment?.stripeAccountId ? { stripeAccount: stripePayment.stripeAccountId } : undefined,
+        )
+      : null,
+    [paymentConfig?.publishableKey, stripePayment?.stripeAccountId],
   );
   const paymentMutation = useMutation({
     mutationFn: async ({ assignment, outcome, methodId, method, saveMethod }: { assignment: AnyRecord; outcome: "success" | "failure"; methodId?: string; method?: AnyRecord; saveMethod?: boolean }) => {
@@ -198,8 +203,8 @@ function MyFees() {
       <Card><CardContent className="flex items-center gap-3 p-4"><div className="rounded-lg bg-amber-100 p-2 text-amber-800"><CircleDollarSign className="h-5 w-5" /></div><div><p className="text-xs text-muted-foreground">Still due</p><p className="text-xl font-bold">{cash(pendingTotal)}</p></div></CardContent></Card>
       <Card><CardContent className="flex items-center gap-3 p-4"><div className="rounded-lg bg-secondary p-2"><CreditCard className="h-5 w-5" /></div><div><p className="text-xs text-muted-foreground">{mockEnabled ? "Test methods" : "Secure checkout"}</p><p className="text-xl font-bold">{mockEnabled ? methods.length : paymentConfig?.enabled ? "Stripe" : "Unavailable"}</p></div></CardContent></Card>
     </div>
-    <Card><CardHeader><CardTitle className="text-lg">Your fee assignments</CardTitle><CardDescription>Card and wallet payments are processed by Stripe. TeamHub does not store card or bank details.</CardDescription></CardHeader><CardContent className="space-y-3">
-      {paymentConfig?.enabled && <label className="flex items-center gap-2 rounded-lg bg-muted/50 p-3 text-sm"><input type="checkbox" checked={saveCardForLater} onChange={(e) => setSaveCardForLater(e.target.checked)} />Save my card with Stripe for future payments</label>}
+    <Card><CardHeader><CardTitle className="text-lg">Your fee assignments</CardTitle><CardDescription>Payments go directly to the club’s Stripe account. The club covers Stripe processing fees. TeamHub does not store card or bank details.</CardDescription></CardHeader><CardContent className="space-y-3">
+      {paymentConfig?.enabled && <label className="flex items-center gap-2 rounded-lg bg-muted/50 p-3 text-sm"><input type="checkbox" checked={saveCardForLater} onChange={(e) => setSaveCardForLater(e.target.checked)} />Save my card securely with this club’s Stripe account for future payments</label>}
       {mine.isLoading ? <LoadingRows /> : mine.isError ? <ErrorPanel retry={() => mine.refetch()} /> : assignments.length === 0 ? <div className="rounded-lg border border-dashed p-8 text-center"><Users className="mx-auto mb-3 h-7 w-7 text-primary" /><p className="font-semibold">No fees assigned</p><p className="mt-1 text-sm text-muted-foreground">New club fees will appear here when assigned.</p></div> : assignments.map((assignment) => {
         const fee = assignment.fee ?? {};
         const due = Math.max(0, Number(assignment.amountDue || 0) - Number(assignment.amountPaid || 0));
@@ -232,9 +237,11 @@ function MyFees() {
          </DialogHeader>
          {stripePayment && stripePromise && <div className="space-y-4">
            <p className="rounded-lg bg-muted/50 p-3 text-sm">Amount due: <strong>{cash(stripePayment.amount)}</strong></p>
-           <Elements stripe={stripePromise} options={{
+          <Elements stripe={stripePromise} options={{
              clientSecret: stripePayment.paymentIntentClientSecret,
-             customerSessionClientSecret: stripePayment.customerSessionClientSecret,
+             ...(stripePayment.customerSessionClientSecret
+               ? { customerSessionClientSecret: stripePayment.customerSessionClientSecret }
+               : {}),
              appearance: { theme: "stripe" },
            }}>
              <StripePaymentForm
@@ -365,12 +372,16 @@ function ManagerFees({ clubId }: { clubId: string }) {
   });
   if (!clubId) return <div className="rounded-xl border border-dashed p-8 text-center"><Building2Notice /><p className="mt-3 font-semibold">Choose an active club</p><p className="mt-1 text-sm text-muted-foreground">Club access is required to set fee schedules.</p></div>;
   return <div className="space-y-5">
-    <Card><CardHeader><CardTitle className="text-lg">Club payouts with Stripe</CardTitle><CardDescription>Stripe collects the club’s bank details through its secure onboarding. TeamHub stores only the connected account reference and payout status.</CardDescription></CardHeader><CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <Card><CardHeader><CardTitle className="text-lg">Club payouts with Stripe</CardTitle><CardDescription>Payments go directly to the club’s Stripe account. The club pays Stripe processing fees; TeamHub receives only the configured commission. Stripe collects the club’s bank details through secure onboarding.</CardDescription></CardHeader><CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        {payoutQuery.isLoading ? <p className="text-sm text-muted-foreground">Checking Stripe setup…</p> : payoutQuery.isError ? <p className="text-sm text-destructive">Could not load Stripe setup.</p> : <p className="text-sm"><span className="font-semibold">{payoutAccount?.ready ? "Payouts ready" : payoutAccount?.connected ? "Setup in progress" : "Not connected"}</span>{payoutAccount?.mode && <span className="ml-2 text-muted-foreground">· {payoutAccount.mode} mode</span>}</p>}
-        {payoutAccount?.connected && !payoutAccount.ready && <p className="mt-1 text-xs text-muted-foreground">Finish Stripe identity, payments and payout verification to accept fees.</p>}
+        {payoutQuery.isLoading ? <p className="text-sm text-muted-foreground">Checking Stripe setup…</p> : payoutQuery.isError ? <p className="text-sm text-destructive">Could not load Stripe setup.</p> : <p className="text-sm"><span className="font-semibold">{payoutAccount?.reOnboardingRequired ? "New Stripe setup required" : payoutAccount?.ready ? "Payouts ready" : payoutAccount?.connected ? "Setup in progress" : "Not connected"}</span>{payoutAccount?.mode && <span className="ml-2 text-muted-foreground">· {payoutAccount.mode} mode</span>}</p>}
+        {payoutAccount?.reOnboardingRequired
+          ? <p className="mt-1 text-xs text-muted-foreground">The previous Stripe setup can’t use the club-paid fee model. Complete a new Stripe onboarding; past payments remain linked to the previous account.</p>
+          : payoutAccount?.connected && !payoutAccount.ready
+            ? <p className="mt-1 text-xs text-muted-foreground">Finish Stripe identity, payments and payout verification to accept fees.</p>
+            : null}
       </div>
-      <Button variant="outline" disabled={connectStripe.isPending} onClick={() => connectStripe.mutate()}>{connectStripe.isPending ? "Opening Stripe…" : payoutAccount?.ready ? "Manage Stripe account" : payoutAccount?.connected ? "Continue Stripe setup" : "Connect Stripe"}</Button>
+      <Button variant="outline" disabled={connectStripe.isPending} onClick={() => connectStripe.mutate()}>{connectStripe.isPending ? "Opening Stripe…" : payoutAccount?.ready ? "Manage Stripe account" : payoutAccount?.reOnboardingRequired ? "Set up new Stripe account" : payoutAccount?.connected ? "Continue Stripe setup" : "Connect Stripe"}</Button>
       {connectStripe.isError && <p role="alert" className="text-sm text-destructive">{connectStripe.error.message}</p>}
     </CardContent></Card>
     <div className="grid gap-4 xl:grid-cols-[.92fr_1.08fr]">

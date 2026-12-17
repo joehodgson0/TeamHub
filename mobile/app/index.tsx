@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { API_BASE_URL } from '@/lib/config';
 
 export default function Index() {
-  const { isAuthenticated, isLoading, user } = useUser();
+  const { isAuthenticated, isLoading, user, sessionExpired } = useUser();
   const applications = useQuery({
     queryKey: ['/api/club-manager/applications/mine'],
     queryFn: async () => {
@@ -26,7 +26,7 @@ export default function Index() {
   }
 
   if (!isAuthenticated) {
-    return <Redirect href="/(auth)/landing" />;
+    return <Redirect href={sessionExpired ? '/(auth)/login' : '/(auth)/landing'} />;
   }
 
   if (!user?.roles?.length) {

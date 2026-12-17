@@ -56,7 +56,7 @@ const prefetchTabData = async (user: any) => {
 
 export default function Login() {
   const { invite } = useLocalSearchParams<{ invite?: string }>();
-  const { refreshUser } = useUser();
+  const { refreshUser, sessionExpired } = useUser();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -155,6 +155,11 @@ export default function Login() {
       >
         <View style={styles.content}>
         <Text style={styles.title}>Sign In</Text>
+        {sessionExpired && (
+          <Text style={styles.sessionExpired}>
+            Your session expired. Please sign in again.
+          </Text>
+        )}
         <Text style={styles.subtitle}>Welcome back to TeamHub</Text>
 
         <View style={styles.form}>
@@ -231,6 +236,13 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#666',
     marginBottom: 30,
+  },
+  sessionExpired: {
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 16,
   },
   form: {
     gap: 20,

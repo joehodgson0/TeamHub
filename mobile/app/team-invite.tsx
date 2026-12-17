@@ -42,7 +42,14 @@ export default function TeamInvite() {
       await refreshUser();
       queryClient.invalidateQueries({ queryKey: ['/api/teams/club'] });
       queryClient.invalidateQueries({ queryKey: ['/api/players/parent'] });
-      Alert.alert('Invitation accepted', `You have joined ${result.team.name}.`);
+      queryClient.invalidateQueries({ queryKey: ['/api/players/team'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/trialist-invitations/mine'] });
+      Alert.alert(
+        result.isTrialist ? 'Trial invitation accepted' : 'Invitation accepted',
+        result.isTrialist
+          ? `Your child has been added to ${result.team.name} as a trialist.`
+          : `You have joined ${result.team.name}.`,
+      );
       router.replace(result.role === 'parent' ? '/(tabs)/dependents' : '/(tabs)/teams');
     } catch (acceptError) {
       Alert.alert('Unable to accept invitation', acceptError instanceof Error ? acceptError.message : 'Please try again');
@@ -52,21 +59,27 @@ export default function TeamInvite() {
   };
 
   const inviteParams = { invite: token };
+  const isTrialist = Boolean(invitation?.isTrialist);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <View style={styles.card}>
-        <Text style={styles.title}>Team invitation</Text>
+        <Text style={styles.title}>{isTrialist ? 'Trialist invitation' : 'Team invitation'}</Text>
         {isLoading && <ActivityIndicator />}
         {!!error && <Text style={styles.error}>{error}</Text>}
         {invitation && (
           <>
             <Text style={styles.description}>
-              Join {invitation.team.name} ({invitation.team.ageGroup}) as a {invitation.role}.
+              {isTrialist
+                ? `A coach approved your child's trial with ${invitation.team.name} (${invitation.team.ageGroup}).`
+                : `Join ${invitation.team.name} (${invitation.team.ageGroup}) as a ${invitation.role}.`}
             </Text>
             {!isAuthenticated ? (
               <>
-                <Text style={styles.help}>Sign in or register using {invitation.email} to continue.</Text>
+                <Text style={styles.help}>
+                  Sign in or register using {invitation.email} to continue.
+                  {isTrialist ? " You'll add your child's details after signing in." : ""}
+                </Text>
                 <TouchableOpacity style={styles.primaryButton} onPress={() => router.push({ pathname: '/(auth)/login', params: inviteParams })}>
                   <Text style={styles.primaryButtonText}>Sign in</Text>
                 </TouchableOpacity>
@@ -79,7 +92,7 @@ export default function TeamInvite() {
                 <Text style={styles.help}>Signed in as {user?.email}. This invite was sent to {invitation.email}.</Text>
                 {invitation.role === 'parent' && (
                   <>
-                    <Text style={styles.label}>Dependent name</Text>
+                    <Text style={styles.label}>{isTrialist ? "Child's name" : 'Dependent name'}</Text>
                     <TextInput style={styles.input} value={dependentName} onChangeText={setDependentName} />
                     <Text style={styles.label}>Date of birth</Text>
                     <TextInput
@@ -89,7 +102,11 @@ export default function TeamInvite() {
                       placeholder="YYYY-MM-DD"
                       keyboardType="numbers-and-punctuation"
                     />
-                    <Text style={styles.help}>A matching dependent will be linked instead of duplicated.</Text>
+                    <Text style={styles.help}>
+                      {isTrialist
+                        ? 'Only your family provides these details. Your child will join as a trialist.'
+                        : 'A matching dependent will be linked instead of duplicated.'}
+                    </Text>
                   </>
                 )}
                 <TouchableOpacity
@@ -97,7 +114,9 @@ export default function TeamInvite() {
                   disabled={isAccepting || (invitation.role === 'parent' && (!dependentName.trim() || !dependentDateOfBirth))}
                   onPress={accept}
                 >
-                  <Text style={styles.primaryButtonText}>{isAccepting ? 'Accepting...' : `Join ${invitation.team.name}`}</Text>
+                  <Text style={styles.primaryButtonText}>
+                    {isAccepting ? 'Accepting...' : isTrialist ? 'Accept trial invitation' : `Join ${invitation.team.name}`}
+                  </Text>
                 </TouchableOpacity>
               </>
             )}

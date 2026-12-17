@@ -27,7 +27,7 @@ Install root and mobile dependencies separately:
 
 ```sh
 npm ci
-npm --prefix mobile ci
+pnpm --dir mobile install --frozen-lockfile
 ```
 
 Common checks and workflows:
@@ -36,9 +36,9 @@ Common checks and workflows:
 npm run check
 npm run build
 npm run devwin
-npm --prefix mobile run lint
-npm --prefix mobile test -- --runInBand
-npm --prefix mobile start
+pnpm --dir mobile run lint
+pnpm --dir mobile test -- --runInBand
+pnpm --dir mobile start
 ```
 
 On non-Windows systems, use `npm run dev` for the API and web development server.

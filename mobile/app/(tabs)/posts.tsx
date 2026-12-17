@@ -1,4 +1,5 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, RefreshControl } from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { useUser } from '@/context/UserContext';
 import { API_BASE_URL } from '@/lib/config';
@@ -13,8 +14,8 @@ function Posts() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [selectedPost, setSelectedPost] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const createScrollRef = useRef<ScrollView>(null);
-  const editScrollRef = useRef<ScrollView>(null);
+  const createScrollRef = useRef<ScrollViewInstance | null>(null);
+  const editScrollRef = useRef<ScrollViewInstance | null>(null);
   const [formData, setFormData] = useState({
     type: 'announcement' as 'announcement' | 'kit_request' | 'player_request',
     scope: 'team' as 'team' | 'club',

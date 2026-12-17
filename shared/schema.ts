@@ -343,6 +343,27 @@ export const clubStripeAccounts = pgTable(
   ],
 );
 
+// New Stripe Connect accounts configured for direct charges, Stripe-collected fees,
+// and Stripe-managed negative-balance liability. Legacy Express accounts remain
+// in club_stripe_accounts for existing destination-charge history.
+export const clubDirectStripeAccounts = pgTable(
+  "club_direct_stripe_accounts",
+  {
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    chargesEnabled: boolean("charges_enabled").notNull().default(false),
+    payoutsEnabled: boolean("payouts_enabled").notNull().default(false),
+    detailsSubmitted: boolean("details_submitted").notNull().default(false),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.clubId, table.mode] }),
+    uniqueIndex("IDX_club_direct_stripe_accounts_account").on(table.stripeAccountId),
+    check("club_direct_stripe_accounts_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
 // Stripe Customer IDs are kept separate per mode; payment credentials remain with Stripe.
 export const stripeCustomers = pgTable(
   "stripe_customers",
@@ -356,6 +377,23 @@ export const stripeCustomers = pgTable(
     primaryKey({ columns: [table.userId, table.mode] }),
     uniqueIndex("IDX_stripe_customers_customer").on(table.stripeCustomerId),
     check("stripe_customers_mode_check", sql`${table.mode} in ('test', 'live')`),
+  ],
+);
+
+// Saved PaymentMethods used with direct charges belong to a customer scoped to a club account.
+export const stripeConnectedCustomers = pgTable(
+  "stripe_connected_customers",
+  {
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    stripeCustomerId: varchar("stripe_customer_id").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.mode, table.stripeAccountId] }),
+    uniqueIndex("IDX_stripe_connected_customers_customer").on(table.stripeCustomerId),
+    check("stripe_connected_customers_mode_check", sql`${table.mode} in ('test', 'live')`),
   ],
 );
 
@@ -462,6 +500,33 @@ export const players = pgTable("players", {
   doctorAddress: varchar("doctor_address"),
   emergencyContacts: json("emergency_contacts").$type<EmergencyContact[]>(),
 });
+
+export const trialistRequests = pgTable(
+  "trialist_requests",
+  {
+    id: varchar("id").primaryKey(),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    email: varchar("email").notNull(),
+    requestedBy: varchar("requested_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+    status: varchar("status").$type<"pending_review" | "invited" | "rejected" | "accepted" | "expired">().notNull().default("pending_review"),
+    tokenHash: varchar("token_hash", { length: 64 }),
+    reviewedBy: varchar("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamp("reviewed_at"),
+    invitationExpiresAt: timestamp("invitation_expires_at"),
+    acceptedAt: timestamp("accepted_at"),
+    acceptedPlayerId: varchar("accepted_player_id").references(() => players.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_trialist_requests_team_status").on(table.teamId, table.status),
+    index("IDX_trialist_requests_requester").on(table.requestedBy),
+    uniqueIndex("IDX_trialist_requests_token_hash").on(table.tokenHash),
+    uniqueIndex("IDX_trialist_requests_open_email").on(table.teamId, table.email).where(
+      sql`${table.status} in ('pending_review', 'invited')`,
+    ),
+    check("trialist_requests_status_check", sql`${table.status} in ('pending_review', 'invited', 'rejected', 'accepted', 'expired')`),
+  ],
+);
 
 // A player can be managed by more than one parent/guardian. `players.parentId`
 // remains the primary contact for compatibility with existing records and billing.
@@ -837,6 +902,8 @@ export const payments = pgTable("payments", {
   paymentMode: varchar("payment_mode").$type<PaymentMode>().notNull().default("test"),
   providerSessionId: varchar("provider_session_id").notNull(),
   providerPaymentId: varchar("provider_payment_id"),
+  stripeAccountId: varchar("stripe_account_id"),
+  chargeType: varchar("charge_type"),
   status: varchar("status").notNull().default("pending"), // pending, succeeded, failed, refunded
   paidByUserId: varchar("paid_by_user_id").notNull(),
   receiptUrl: varchar("receipt_url"),
@@ -844,11 +911,14 @@ export const payments = pgTable("payments", {
   commissionBps: integer("commission_bps").notNull().default(0),
   platformFeeAmount: integer("platform_fee_amount").notNull().default(0),
   clubNetAmount: integer("club_net_amount").notNull().default(0),
+  stripeProcessingFeeAmount: integer("stripe_processing_fee_amount").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
   check("payments_assignment_target_check", sql`(${table.feeAssignmentId} is not null) <> (${table.memberFeeAssignmentId} is not null)`),
   check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
   check("payments_mode_check", sql`${table.paymentMode} in ('test', 'live')`),
+  check("payments_charge_type_check", sql`${table.chargeType} is null or ${table.chargeType} in ('direct', 'destination')`),
+  check("payments_stripe_fee_check", sql`${table.stripeProcessingFeeAmount} >= 0`),
 ]);
 
 export const mockPaymentMethods = pgTable(
@@ -907,6 +977,12 @@ export const insertFeeScheduleSchema = createInsertSchema(feeSchedules).omit({ c
 export const insertFeeEnrollmentSchema = createInsertSchema(feeEnrollments).omit({ createdAt: true });
 export const insertClubMembershipSchema = createInsertSchema(clubMemberships);
 export const insertClubManagerApplicationSchema = createInsertSchema(clubManagerApplications).omit({ createdAt: true });
+export const createTrialistRequestSchema = z.object({
+  email: z.string().trim().email().max(320).transform((email) => email.toLowerCase()),
+});
+export const reviewTrialistRequestSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+});
 export const insertFeePlanSchema = createInsertSchema(feePlans).omit({ createdAt: true, updatedAt: true });
 export const insertMemberFeeAssignmentSchema = createInsertSchema(memberFeeAssignments).omit({ createdAt: true });
 export const insertMockPaymentMethodSchema = createInsertSchema(mockPaymentMethods).omit({ createdAt: true });
@@ -923,8 +999,9 @@ export type ClubAssociation = z.infer<typeof clubAssociationSchema>;
 export type Team = z.infer<typeof teamSchema>;
 export type CreateTeam = z.infer<typeof createTeamSchema>;
 export type TeamAssociation = z.infer<typeof teamAssociationSchema>;
-export type Player = typeof players.$inferSelect;
+export type Player = typeof players.$inferSelect & { isTrialist?: boolean };
 export type PlayerGuardian = typeof playerGuardians.$inferSelect;
+export type TrialistRequest = typeof trialistRequests.$inferSelect;
 export type AddPlayer = z.infer<typeof addPlayerSchema>;
 export type Event = z.infer<typeof eventSchema>;
 export type CreateEvent = z.infer<typeof createEventSchema>;
