@@ -15,7 +15,7 @@ import {
   getClubStripeAccountStatus,
   issueStripeRefundRequest,
 } from "./payments/stripe-connect-service";
-import { processStripeWebhook } from "./payments/stripe-webhooks";
+import { processStripeConnectWebhook, processStripeWebhook } from "./payments/stripe-webhooks";
 import { buildInstallmentPlan, determineFeeType } from "./services/feeCalculator";
 import { sendReminderForAssignment, runFeeReminderSweepNow } from "./services/feeReminderService";
 import { requestPasswordReset, resetPassword } from "./services/passwordResetService";
@@ -2936,6 +2936,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ? "This club has not finished setting up payouts."
           : code === "CLUB_PAYOUTS_NOT_READY"
             ? "This club’s Stripe payout setup is still being verified."
+            : code === "CLUB_STRIPE_ACCOUNT_REONBOARDING_REQUIRED"
+              ? "This club needs to finish its updated Stripe setup before it can accept payments."
             : code === "PAYMENT_ALREADY_IN_PROGRESS"
               ? "A payment is already in progress for this fee."
               : code.startsWith("FEE_")
@@ -3124,6 +3126,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error("Stripe webhook processing failed:", code);
       const status = code.includes("signature") || code.includes("WEBHOOK_MODE_MISMATCH") ? 400 : 500;
       res.status(status).json({ error: "Stripe webhook processing failed" });
+    }
+  });
+
+  app.post("/api/webhooks/stripe/connect", async (req: any, res) => {
+    try {
+      const signature = req.headers["stripe-signature"];
+      if (!signature) return res.status(400).json({ error: "Missing stripe-signature header" });
+      const normalizedSignature = Array.isArray(signature) ? signature[0] : signature;
+      const rawBody = req.rawBody || req.body;
+      if (!Buffer.isBuffer(rawBody)) {
+        return res.status(400).json({ error: "Stripe Connect webhook requires the raw request body" });
+      }
+      const result = await processStripeConnectWebhook(rawBody, normalizedSignature);
+      res.json(result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "STRIPE_CONNECT_WEBHOOK_FAILED";
+      console.error("[stripe-connect] Connect webhook processing failed:", code);
+      const status = code.includes("WEBHOOK_SECRET_MISSING")
+        ? 503
+        : code.includes("signature") || code.includes("WEBHOOK_MODE_MISMATCH")
+          ? 400
+          : 500;
+      res.status(status).json({ error: "Stripe Connect webhook processing failed" });
     }
   });
 

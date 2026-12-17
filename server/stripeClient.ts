@@ -169,6 +169,7 @@ export async function getStripePublicConfig() {
     return {
       enabled: false,
       mode,
+      connectWebhookReady: false,
       mockEnabled,
       publishableKey: null,
       applePayMerchantId: null,
@@ -199,6 +200,7 @@ export async function getStripePublicConfig() {
     return {
       enabled: false,
       mode,
+      connectWebhookReady: false,
       mockEnabled,
       publishableKey: null,
       applePayMerchantId: null,
