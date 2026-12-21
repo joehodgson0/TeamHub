@@ -34,6 +34,10 @@ import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getM
 import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./services/trialistAccessPolicy";
 import { registerSessionHandoffRoutes } from "./sessionHandoffRoutes";
 import { getWebsiteOriginFromRequest } from "./websiteOrigins";
+import { registerRegistrationRoutes } from "./registrationRoutes";
+import { startPlayerRegistration } from "./services/registrationService";
+import { RegistrationError } from "./services/registrationErrors";
+import { filterEventsForUser, filterMatchResultsForUser, getVisibleEventForUser } from "./services/eventVisibilityService";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -81,6 +85,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   await setupAuth(app);
   registerSessionHandoffRoutes(app);
   registerBrandRoutes(app);
+  registerRegistrationRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
@@ -173,37 +178,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     const team = await storage.getTeamByCode(parsed.data.teamCode);
     if (!team) return { status: 404, error: "No team found with that code" } as const;
-    if (parent.clubId && parent.clubId !== team.clubId) {
-      return { status: 400, error: "All dependants must join teams from the same club" } as const;
+    try {
+      const created = await startPlayerRegistration({
+        parentUserId: userId,
+        name: parsed.data.name,
+        dateOfBirth: parsed.data.dateOfBirth,
+        teamCode: parsed.data.teamCode,
+      });
+      return { status: 200, player: created.player, team: created.team } as const;
+    } catch (error) {
+      if (error instanceof RegistrationError) {
+        return {
+          status: error.statusCode,
+          error: error.message,
+          code: error.statusCode === 409 ? "DUPLICATE_DEPENDANT" : undefined,
+        } as const;
+      }
+      throw error;
     }
-
-    const duplicate = await storage.findDuplicatePlayer(
-      team.id,
-      parsed.data.name,
-      parsed.data.dateOfBirth,
-    );
-    if (duplicate) {
-      return {
-        status: 409,
-        error: "This dependant is already registered with the team. Ask an existing parent or the team coach to link your account instead.",
-        code: "DUPLICATE_DEPENDANT",
-      } as const;
-    }
-
-    if (!parent.clubId) await storage.updateUser(userId, { clubId: team.clubId });
-    const player = await storage.createPlayer({
-      id: `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
-      name: parsed.data.name.replace(/\s+/g, " "),
-      dateOfBirth: parsed.data.dateOfBirth,
-      teamId: team.id,
-      parentId: userId,
-      attendance: 0,
-      totalEvents: 0,
-    });
-    await storage.updateTeam(team.id, {
-      playerIds: [...new Set([...(team.playerIds || []), player.id])],
-    });
-    return { status: 200, player, team } as const;
   };
 
   const updateClubRoleSelection = async (userId: string, rawRoles: unknown) => {
@@ -1114,11 +1106,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const user = await storage.getUser(userId);
-      if (!user || user.clubId !== clubId) {
+      const belongsToClub = Boolean(
+        user && (
+          user.clubId === clubId ||
+          user.activeClubId === clubId ||
+          user.clubMemberships?.some((membership) => membership.clubId === clubId)
+        ),
+      );
+      if (!user || !belongsToClub) {
         return res.status(403).json({ success: false, error: "Access denied to this club" });
       }
 
-      let teams = [];
+      let teams: Awaited<ReturnType<typeof storage.getTeamsByClubId>> = [];
+
+      if (user.roles?.includes("admin") || user.roles?.includes("clubManager") || user.clubMemberships?.some((membership) => membership.clubId === clubId && membership.roles.includes("clubManager"))) {
+        teams = await storage.getTeamsByClubId(clubId);
+      }
 
       // Role-based team filtering
       if (user.roles?.includes("coach")) {
@@ -1146,7 +1149,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      res.json({ success: true, teams });
+      const uniqueTeams = teams.filter((team, index, self) => index === self.findIndex((entry) => entry.id === team.id));
+      res.json({ success: true, teams: uniqueTeams });
     } catch (error) {
       console.error("Get teams by club error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch teams" });
@@ -1479,9 +1483,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Event routes
-  app.get("/api/events", async (req, res) => {
+  app.get("/api/events", async (req: any, res) => {
     try {
-      const events = await storage.getEvents();
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const events = await filterEventsForUser(userId, await storage.getEvents());
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get events error:", error);
@@ -1534,9 +1540,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         index === self.findIndex(e => e.id === event.id)
       );
       
-      console.log(`[events/upcoming-session] Returning ${uniqueEvents.length} events`);
+      const visibleEvents = await filterEventsForUser(userId, uniqueEvents);
+      console.log(`[events/upcoming-session] Returning ${visibleEvents.length} events`);
       
-      res.json({ success: true, events: uniqueEvents });
+      res.json({ success: true, events: visibleEvents });
     } catch (error) {
       console.error("Get upcoming events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch upcoming events" });
@@ -1590,9 +1597,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       uniqueEvents.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
       
-      console.log(`[events/all-session] Returning ${uniqueEvents.length} events`);
+      const visibleEvents = await filterEventsForUser(userId, uniqueEvents);
+      console.log(`[events/all-session] Returning ${visibleEvents.length} events`);
       
-      res.json({ success: true, events: uniqueEvents });
+      res.json({ success: true, events: visibleEvents });
     } catch (error) {
       console.error("Get all events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch events" });
@@ -1622,17 +1630,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         index === self.findIndex(e => e.id === event.id)
       );
       
-      res.json({ success: true, events: uniqueEvents });
+      res.json({ success: true, events: await filterEventsForUser(userId, uniqueEvents) });
     } catch (error) {
       console.error("Get upcoming events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch upcoming events" });
     }
   });
 
-  app.get("/api/events/upcoming/:teamId", async (req, res) => {
+  app.get("/api/events/upcoming/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const events = await storage.getUpcomingEvents(teamId);
+      const events = await filterEventsForUser(userId, await storage.getUpcomingEvents(teamId));
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get upcoming events error:", error);
@@ -1640,10 +1650,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/events/team/:teamId", async (req, res) => {
+  app.get("/api/events/team/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const events = await storage.getEventsByTeamId(teamId);
+      const events = await filterEventsForUser(userId, await storage.getEventsByTeamId(teamId));
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get events by team error:", error);
@@ -1675,6 +1687,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!canViewAsCoach && !canViewAsAdmin && !canViewAsParent) {
         return res.status(403).json({ success: false, error: "You do not have access to this event's player list" });
       }
+      if (!(await getVisibleEventForUser(userId, event.id))) {
+        return res.status(404).json({ success: false, error: "Event not found" });
+      }
 
       const players = await storage.getPlayersByTeamId(event.teamId);
       const roster = players
@@ -1688,10 +1703,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/events/:id", async (req, res) => {
+  app.get("/api/events/:id", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { id } = req.params;
-      const event = await storage.getEvent(id);
+      const event = await getVisibleEventForUser(userId, id);
       
       if (!event) {
         return res.status(404).json({ success: false, error: "Event not found" });
@@ -2093,7 +2110,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ 
         success: true, 
-        matchResults: enrichedResults,
+        matchResults: await filterMatchResultsForUser(userId, enrichedResults),
         _timestamp: Date.now() // Force fresh response
       });
     } catch (error) {
@@ -2154,7 +2171,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ 
         success: true, 
-        matchResults: enrichedResults,
+        matchResults: await filterMatchResultsForUser(userId, enrichedResults),
         _timestamp: Date.now() // Force fresh response
       });
     } catch (error) {
@@ -2163,10 +2180,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/match-results/team/:teamId", async (req, res) => {
+  app.get("/api/match-results/team/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const matchResults = await storage.getMatchResultsByTeamId(teamId);
+      const matchResults = await filterMatchResultsForUser(userId, await storage.getMatchResultsByTeamId(teamId));
       res.json({ success: true, matchResults });
     } catch (error) {
       console.error("Get match results by team error:", error);
@@ -2174,12 +2193,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/match-results/fixture/:fixtureId", async (req, res) => {
+  app.get("/api/match-results/fixture/:fixtureId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { fixtureId } = req.params;
       const matchResult = await storage.getMatchResultByFixtureId(fixtureId);
       
       if (!matchResult) {
+        return res.status(404).json({ success: false, error: "Match result not found" });
+      }
+      const visible = await filterMatchResultsForUser(userId, [matchResult]);
+      if (visible.length === 0) {
         return res.status(404).json({ success: false, error: "Match result not found" });
       }
       

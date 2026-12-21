@@ -20,6 +20,7 @@ import EditTeamModal from "@/components/modals/edit-team-modal";
 import ManageGuardiansDialog from "@/components/modals/manage-guardians-dialog";
 import TrialistInviteSection from "@/components/team/trialist-invite-section";
 import TrialistRequestsPanel from "@/components/team/trialist-requests-panel";
+import TrialistPromotionPanel from "@/components/team/trialist-promotion-panel";
 
 export default function TeamManagementSection() {
   const { user, hasRole, associateWithClub } = useAuth();
@@ -267,6 +268,7 @@ export default function TeamManagementSection() {
           </div>
         )}
         {isCoach && <TrialistRequestsPanel teamId={team.id} />}
+        {isCoach && <TrialistPromotionPanel teamId={team.id} />}
 
         {/* Players List */}
         {playersLoading ? (

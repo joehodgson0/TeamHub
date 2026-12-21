@@ -66,6 +66,7 @@ export const clubSchema = z.object({
   totalTeams: z.number().default(0),
   totalPlayers: z.number().default(0),
   platformFeeBps: z.number().int().min(0).max(10000).default(0),
+  trialExpiryDays: z.number().int().positive().nullable().optional(),
   createdAt: z.date().default(() => new Date()),
 });
 
@@ -321,6 +322,8 @@ export const clubs = pgTable("clubs", {
   totalTeams: integer("total_teams").notNull().default(0),
   totalPlayers: integer("total_players").notNull().default(0),
   platformFeeBps: integer("platform_fee_bps").notNull().default(0),
+  // Null means trial membership does not expire. Scope is club-level.
+  trialExpiryDays: integer("trial_expiry_days"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -945,6 +948,152 @@ export const insertMemberFeeAssignmentSchema = createInsertSchema(memberFeeAssig
 export const insertMockPaymentMethodSchema = createInsertSchema(mockPaymentMethods).omit({ createdAt: true });
 export const insertRefundRequestSchema = createInsertSchema(refundRequests).omit({ createdAt: true, updatedAt: true });
 
+export const membershipStatusEnum = z.enum(["trialist", "full_member"]);
+export type MembershipStatus = z.infer<typeof membershipStatusEnum>;
+export const registrationStatusEnum = z.enum(["draft", "in_progress", "ready", "promoted"]);
+export type RegistrationStatus = z.infer<typeof registrationStatusEnum>;
+export const consentResponseEnum = z.enum(["accepted", "declined"]);
+export type ConsentResponseValue = z.infer<typeof consentResponseEnum>;
+
+export const playerRegistrations = pgTable(
+  "player_registrations",
+  {
+    id: varchar("id").primaryKey(),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    membershipStatus: varchar("membership_status").$type<MembershipStatus>().notNull().default("trialist"),
+    registrationStatus: varchar("registration_status").$type<RegistrationStatus>().notNull().default("draft"),
+    draftPayload: jsonb("draft_payload").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    trialStartedAt: timestamp("trial_started_at").notNull().defaultNow(),
+    trialExpiresAt: timestamp("trial_expires_at"),
+    promotedBy: varchar("promoted_by").references(() => users.id, { onDelete: "set null" }),
+    promotedAt: timestamp("promoted_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_player_registrations_player").on(table.playerId),
+    index("IDX_player_registrations_club").on(table.clubId),
+    index("IDX_player_registrations_team").on(table.teamId),
+    check("player_registrations_membership_check", sql`${table.membershipStatus} in ('trialist', 'full_member')`),
+    check("player_registrations_status_check", sql`${table.registrationStatus} in ('draft', 'in_progress', 'ready', 'promoted')`),
+  ],
+);
+
+export const paymentWaivers = pgTable(
+  "payment_waivers",
+  {
+    id: varchar("id").primaryKey(),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    authorisedBy: varchar("authorised_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_payment_waivers_player").on(table.playerId),
+    index("IDX_payment_waivers_club").on(table.clubId),
+  ],
+);
+
+export const clubPolicies = pgTable(
+  "club_policies",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    programme: varchar("programme"),
+    title: varchar("title").notNull(),
+    required: boolean("required").notNull().default(true),
+    currentVersion: integer("current_version").notNull().default(1),
+    createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_club_policies_club").on(table.clubId),
+  ],
+);
+
+export const clubPolicyVersions = pgTable(
+  "club_policy_versions",
+  {
+    id: varchar("id").primaryKey(),
+    policyId: varchar("policy_id").notNull().references(() => clubPolicies.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    body: text("body").notNull(),
+    publishedBy: varchar("published_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    publishedAt: timestamp("published_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_club_policy_versions_policy_version").on(table.policyId, table.version),
+  ],
+);
+
+export const policyResponses = pgTable(
+  "policy_responses",
+  {
+    id: varchar("id").primaryKey(),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    policyId: varchar("policy_id").notNull().references(() => clubPolicies.id, { onDelete: "cascade" }),
+    policyVersionId: varchar("policy_version_id").notNull().references(() => clubPolicyVersions.id, { onDelete: "restrict" }),
+    version: integer("version").notNull(),
+    guardianUserId: varchar("guardian_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    response: varchar("response").$type<ConsentResponseValue>().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_policy_responses_player").on(table.playerId),
+    index("IDX_policy_responses_policy").on(table.policyId),
+    index("IDX_policy_responses_club").on(table.clubId),
+    check("policy_responses_response_check", sql`${table.response} in ('accepted', 'declined')`),
+  ],
+);
+
+export const createClubPolicySchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  body: z.string().trim().min(1).max(20000),
+  required: z.boolean(),
+  programme: z.string().trim().max(80).optional().nullable(),
+});
+export const publishClubPolicyVersionSchema = z.object({
+  body: z.string().trim().min(1).max(20000),
+  required: z.boolean().optional(),
+  title: z.string().trim().min(1).max(160).optional(),
+});
+export const consentResponseRequestSchema = z.object({
+  policyId: z.string().min(1),
+  response: consentResponseEnum,
+});
+export const registrationDraftSchema = z.object({
+  firstName: z.string().optional(),
+  lastName: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  faNumber: z.string().optional(),
+  streetAddress1: z.string().optional(),
+  streetAddress2: z.string().optional(),
+  streetAddress3: z.string().optional(),
+  streetAddress4: z.string().optional(),
+  townCity: z.string().optional(),
+  countyRegion: z.string().optional(),
+  postCode: z.string().optional(),
+  country: z.string().optional(),
+  additionalRequirements: z.string().optional(),
+  declaredLearningDisability: z.string().optional(),
+  additionalInformation: z.string().optional(),
+  doctorName: z.string().optional(),
+  doctorPhone: z.string().optional(),
+  doctorAddress: z.string().optional(),
+  emergencyContacts: z.array(emergencyContactSchema.partial()).optional(),
+});
+export const paymentWaiverRequestSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+export const trialExpirySettingsSchema = z.object({
+  trialExpiryDays: z.number().int().positive().nullable(),
+});
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -956,7 +1105,7 @@ export type ClubAssociation = z.infer<typeof clubAssociationSchema>;
 export type Team = z.infer<typeof teamSchema>;
 export type CreateTeam = z.infer<typeof createTeamSchema>;
 export type TeamAssociation = z.infer<typeof teamAssociationSchema>;
-export type Player = typeof players.$inferSelect & { isTrialist?: boolean };
+export type Player = typeof players.$inferSelect & { isTrialist?: boolean; membershipStatus?: MembershipStatus };
 export type PlayerGuardian = typeof playerGuardians.$inferSelect;
 export type TrialistRequest = typeof trialistRequests.$inferSelect;
 export type AddPlayer = z.infer<typeof addPlayerSchema>;
@@ -982,6 +1131,11 @@ export type FeePlan = typeof feePlans.$inferSelect;
 export type MemberFeeAssignment = typeof memberFeeAssignments.$inferSelect;
 export type MockPaymentMethod = typeof mockPaymentMethods.$inferSelect;
 export type RefundRequest = typeof refundRequests.$inferSelect;
+export type PlayerRegistration = typeof playerRegistrations.$inferSelect;
+export type PaymentWaiver = typeof paymentWaivers.$inferSelect;
+export type ClubPolicy = typeof clubPolicies.$inferSelect;
+export type ClubPolicyVersion = typeof clubPolicyVersions.$inferSelect;
+export type PolicyResponse = typeof policyResponses.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;

@@ -9,6 +9,7 @@ import AddPlayerModal from "@/components/modals/add-player-modal";
 import DependentDetailsModal from "@/components/modals/dependent-details-modal";
 import ManageGuardiansDialog from "@/components/modals/manage-guardians-dialog";
 import type { Player, Team } from "@shared/schema";
+import { Link } from "wouter";
 
 export default function Dependents() {
   const { user, hasRole } = useAuth();
@@ -133,6 +134,11 @@ export default function Dependents() {
                             Details incomplete
                           </Badge>
                         )}
+                        <div className="mt-2">
+                          <Link href={`/registration/${player.id}`} className="text-sm text-primary underline-offset-4 hover:underline">
+                            Continue registration
+                          </Link>
+                        </div>
                       </div>
                       {canAddPlayer && (
                         <Button

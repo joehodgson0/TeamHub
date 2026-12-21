@@ -20,6 +20,7 @@
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc",
     "test:payments": "tsx --test server/payments/payment-rules.test.ts",
+    "test:registration": "tsx --test shared/registration-readiness.test.ts shared/trialist-event-access.test.ts shared/consent-rules.test.ts server/services/registration-consent.integration.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

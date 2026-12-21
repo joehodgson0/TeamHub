@@ -29,6 +29,8 @@ import NotFound from "@/pages/not-found";
 import TeamInvite from "@/pages/team-invite";
 import ClubManagerApply from "@/pages/club-manager-apply";
 import ClubManagerStatus from "@/pages/club-manager-status";
+import RegistrationPage from "@/pages/registration";
+import PoliciesPage from "@/pages/policies";
 
 function WebsiteSessionHandoff({ token }: { token: string }) {
   const [failed, setFailed] = useState(false);
@@ -155,6 +157,8 @@ function Router() {
         <Route path="/payments" component={Payments} />
         <Route path="/payment-success" component={PaymentSuccess} />
         <Route path="/dependents" component={Dependents} />
+        <Route path="/registration/:playerId" component={RegistrationPage} />
+        <Route path="/policies" component={PoliciesPage} />
         <Route path="/posts" component={Posts} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
