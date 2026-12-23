@@ -120,7 +120,7 @@ function Dashboard() {
       (event: any) => event.type !== "match" && event.type !== "friendly" && new Date(event.startTime).getTime() >= now,
     );
     if (relevantTeamIds.size > 0) {
-      events = events.filter((event: any) => relevantTeamIds.has(event.teamId));
+      events = events.filter((event: any) => !event.teamId || relevantTeamIds.has(event.teamId));
     }
     events.sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     return events.slice(0, 3);
@@ -134,7 +134,7 @@ function Dashboard() {
       (event: any) => (event.type === "match" || event.type === "friendly") && new Date(event.startTime).getTime() >= now,
     );
     if (relevantTeamIds.size > 0) {
-      fixtures = fixtures.filter((event: any) => relevantTeamIds.has(event.teamId));
+      fixtures = fixtures.filter((event: any) => !event.teamId || relevantTeamIds.has(event.teamId));
     }
     fixtures.sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     return fixtures.slice(0, 3);

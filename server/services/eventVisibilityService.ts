@@ -22,22 +22,47 @@ function membershipFromRegistration(registration: typeof playerRegistrations.$in
   return "trialist";
 }
 
+function betterMembership(current: MembershipVisibility, next: MembershipVisibility): MembershipVisibility {
+  if (current === "full_member" || next === "full_member") return "full_member";
+  if (current === "trialist" || next === "trialist") return "trialist";
+  if (current === "expired_trialist" || next === "expired_trialist") return "expired_trialist";
+  return next ?? current;
+}
+
 export async function buildViewer(userId: string) {
   const user = await loadActor(userId);
   const parentPlayers = user?.roles?.includes("parent") ? await storage.getPlayersByParentId(userId) : [];
   const registrations = await registrationsByPlayerIds(parentPlayers.map((player) => player.id));
   const membershipByTeam = new Map<string, MembershipVisibility>();
+  const membershipByClub = new Map<string, MembershipVisibility>();
+  const parentClubIds = new Set<string>();
+  const coachedClubIds = new Set<string>();
 
   for (const player of parentPlayers) {
     const registration = registrations.find((entry: typeof playerRegistrations.$inferSelect) => entry.playerId === player.id);
     const membership = membershipFromRegistration(registration);
-    const current = membershipByTeam.get(player.teamId);
-    if (current === "full_member") continue;
-    if (membership === "full_member" || !current) {
-      membershipByTeam.set(player.teamId, membership);
-    } else if (current === "expired_trialist" && membership === "trialist") {
-      membershipByTeam.set(player.teamId, membership);
+    membershipByTeam.set(player.teamId, betterMembership(membershipByTeam.get(player.teamId) ?? null, membership));
+    const team = await storage.getTeam(player.teamId);
+    if (team?.clubId) {
+      parentClubIds.add(team.clubId);
+      membershipByClub.set(team.clubId, betterMembership(membershipByClub.get(team.clubId) ?? null, membership));
     }
+  }
+
+  const coachedTeamIds = user?.roles?.includes("coach") ? (user.teamIds || []) : [];
+  for (const teamId of coachedTeamIds) {
+    const team = await storage.getTeam(teamId);
+    if (team?.clubId) coachedClubIds.add(team.clubId);
+  }
+
+  const staffClubIds = new Set<string>([
+    ...coachedClubIds,
+    ...(user?.clubMemberships || [])
+      .filter((membership) => membership.roles.includes("clubManager") || membership.roles.includes("coach"))
+      .map((membership) => membership.clubId),
+  ]);
+  if (user && isClubStaff(user, user.activeClubId || user.clubId || "")) {
+    staffClubIds.add(user.activeClubId || user.clubId || "");
   }
 
   return {
@@ -48,19 +73,46 @@ export async function buildViewer(userId: string) {
       return false;
     },
     membershipForTeam: (teamId: string) => membershipByTeam.get(teamId) ?? null,
+    isStaffForClub: (clubId: string) => {
+      if (!user) return false;
+      if (isClubStaff(user, clubId)) return true;
+      return staffClubIds.has(clubId);
+    },
+    membershipForClub: (clubId: string) => membershipByClub.get(clubId) ?? null,
     parentPlayers,
+    parentClubIds,
+    staffClubIds,
   };
 }
 
-async function staffClubAccess(userId: string, teamId: string) {
+async function staffAccessForEvent(userId: string, event: { teamId?: string | null; clubId?: string | null }) {
   const user = await loadActor(userId);
-  const team = await storage.getTeam(teamId);
-  if (!user || !team) return false;
-  return isClubStaff(user, team.clubId);
+  if (!user) return false;
+  if (event.teamId) {
+    const team = await storage.getTeam(event.teamId);
+    if (!team) return false;
+    return isClubStaff(user, team.clubId);
+  }
+  if (event.clubId) return isClubStaff(user, event.clubId);
+  return false;
+}
+
+async function clubIdsForUser(userId: string) {
+  const viewer = await buildViewer(userId);
+  const clubIds = new Set<string>([
+    ...viewer.parentClubIds,
+    ...viewer.staffClubIds,
+  ]);
+  if (viewer.user?.activeClubId) clubIds.add(viewer.user.activeClubId);
+  if (viewer.user?.clubId) clubIds.add(viewer.user.clubId);
+  for (const membership of viewer.user?.clubMemberships || []) {
+    clubIds.add(membership.clubId);
+  }
+  return { viewer, clubIds };
 }
 
 export async function listVisibleEventsForUser(userId: string): Promise<Event[]> {
-  const viewer = await buildViewer(userId);
+  const { viewer, clubIds } = await clubIdsForUser(userId);
   const teamIds = new Set<string>([
     ...(viewer.user?.teamIds || []),
     ...viewer.parentPlayers.map((player) => player.teamId),
@@ -73,10 +125,14 @@ export async function listVisibleEventsForUser(userId: string): Promise<Event[]>
   for (const teamId of teamIds) {
     events.push(...await storage.getEventsByTeamId(teamId));
   }
+  for (const clubId of clubIds) {
+    const clubEvents = await storage.getEventsByClubId(clubId);
+    events.push(...clubEvents.filter((event) => !event.teamId));
+  }
   const unique = events.filter((event, index, self) => index === self.findIndex((entry) => entry.id === event.id));
   const visible: Event[] = [];
   for (const event of unique) {
-    if (await staffClubAccess(userId, event.teamId) || canViewerAccessEvent(viewer, event)) {
+    if (await staffAccessForEvent(userId, event) || canViewerAccessEvent(viewer, event)) {
       visible.push(event);
     }
   }
@@ -86,16 +142,16 @@ export async function listVisibleEventsForUser(userId: string): Promise<Event[]>
 export async function getVisibleEventForUser(userId: string, eventId: string): Promise<Event | null> {
   const event = await storage.getEvent(eventId);
   if (!event) return null;
-  if (await staffClubAccess(userId, event.teamId)) return event;
+  if (await staffAccessForEvent(userId, event)) return event;
   const viewer = await buildViewer(userId);
   return canViewerAccessEvent(viewer, event) ? event : null;
 }
 
-export async function filterEventsForUser<T extends { type: string; teamId: string }>(userId: string, events: T[]): Promise<T[]> {
+export async function filterEventsForUser<T extends { type: string; teamId?: string | null; clubId?: string | null }>(userId: string, events: T[]): Promise<T[]> {
   const viewer = await buildViewer(userId);
   const visible: T[] = [];
   for (const event of events) {
-    if (await staffClubAccess(userId, event.teamId) || canViewerAccessEvent(viewer, event)) {
+    if (await staffAccessForEvent(userId, event) || canViewerAccessEvent(viewer, event)) {
       visible.push(event);
     }
   }
@@ -106,7 +162,7 @@ export async function filterMatchResultsForUser<T extends { teamId: string }>(us
   const visible: T[] = [];
   for (const result of results) {
     const fakeEvent = { type: "match", teamId: result.teamId };
-    if (await staffClubAccess(userId, result.teamId)) {
+    if (await staffAccessForEvent(userId, fakeEvent)) {
       visible.push(result);
       continue;
     }

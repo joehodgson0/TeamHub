@@ -227,7 +227,8 @@ export const eventSchema = z.object({
     z.literal(60),
   ]).default(0),
   additionalInfo: z.string().optional(),
-  teamId: z.string(),
+  teamId: z.string().nullable(),
+  clubId: z.string().nullable().optional(),
   homeAway: z.enum(["home", "away"]).optional(),
   result: z.union([
     z.object({
@@ -523,13 +524,18 @@ export const events = pgTable("events", {
   endTime: timestamp("end_time").notNull(),
   meetBeforeMinutes: integer("meet_before_minutes").notNull().default(0),
   additionalInfo: text("additional_info"),
-  teamId: varchar("team_id").notNull(),
+  teamId: varchar("team_id"),
+  clubId: varchar("club_id"),
   homeAway: varchar("home_away"),
   result: json("result").$type<EventResult>(),
   availability: json("availability").$type<Record<string, "available" | "unavailable" | "pending">>().notNull().default({}),
   attendance: json("attendance").$type<Record<string, "attended" | "absent">>().notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (table) => [
+  index("IDX_events_club").on(table.clubId),
+  index("IDX_events_team").on(table.teamId),
+  check("events_scope_check", sql`${table.teamId} is not null or ${table.clubId} is not null`),
+]);
 
 export const posts = pgTable("posts", {
   id: varchar("id").primaryKey(),

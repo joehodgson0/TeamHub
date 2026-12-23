@@ -61,3 +61,27 @@ test("expired trialists cannot retrieve training or matches", () => {
   assert.equal(canViewerAccessEvent(expiredViewer, training), false);
   assert.equal(canViewerAccessEvent(expiredViewer, match), false);
 });
+
+test("trialists can see club-wide training and social events but not club-wide matches or tournaments", () => {
+  const trialistViewer = {
+    isStaffForTeam: () => false,
+    membershipForTeam: (teamId: string) => teamId === "team-a" ? "trialist" as const : null,
+    isStaffForClub: () => false,
+    membershipForClub: (clubId: string) => clubId === "club-a" ? "trialist" as const : null,
+  };
+  const clubTraining = { id: "club-training", type: "training", teamId: null, clubId: "club-a" };
+  const clubSocial = { id: "club-social", type: "social", teamId: null, clubId: "club-a" };
+  const clubMatch = { id: "club-match", type: "match", teamId: null, clubId: "club-a" };
+  const clubTournament = { id: "club-tournament", type: "tournament", teamId: null, clubId: "club-a" };
+  const otherClubTraining = { id: "other-club-training", type: "training", teamId: null, clubId: "club-b" };
+
+  assert.equal(canViewerAccessEvent(trialistViewer, clubTraining), true);
+  assert.equal(canViewerAccessEvent(trialistViewer, clubSocial), true);
+  assert.equal(canViewerAccessEvent(trialistViewer, clubMatch), false);
+  assert.equal(canViewerAccessEvent(trialistViewer, clubTournament), false);
+  assert.equal(canViewerAccessEvent(trialistViewer, otherClubTraining), false);
+  assert.deepEqual(
+    filterEventsForViewer(trialistViewer, [clubTraining, clubSocial, clubMatch, clubTournament, training, match]).map((event) => event.id),
+    ["club-training", "club-social", "evt-training"],
+  );
+});
