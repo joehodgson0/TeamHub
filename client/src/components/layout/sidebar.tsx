@@ -15,13 +15,15 @@ import {
   ClipboardList,
   FileText,
   Users,
+  Hash,
 } from "lucide-react";
 
 const navigationItems = [
   { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["coach", "parent"] },
   { path: "/club", label: "Club Admin", icon: Building, roles: ["admin"] },
   { path: "/team", label: "Team", icon: Users, roles: ["coach", "parent"] },
-  { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent"] },
+  { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent", "clubManager"] },
+  { path: "/squad-numbers", label: "Squad numbers", icon: Hash, roles: ["coach", "parent", "clubManager"] },
   { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck, roles: ["coach", "parent", "admin", "clubManager"] },

@@ -35,6 +35,7 @@ import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./
 import { registerSessionHandoffRoutes } from "./sessionHandoffRoutes";
 import { getWebsiteOriginFromRequest } from "./websiteOrigins";
 import { registerRegistrationRoutes } from "./registrationRoutes";
+import { registerSquadNumberRoutes } from "./squadNumberRoutes";
 import { startPlayerRegistration } from "./services/registrationService";
 import { RegistrationError } from "./services/registrationErrors";
 import { filterEventsForUser, filterMatchResultsForUser, getVisibleEventForUser, listVisibleEventsForUser } from "./services/eventVisibilityService";
@@ -94,6 +95,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerSessionHandoffRoutes(app);
   registerBrandRoutes(app);
   registerRegistrationRoutes(app);
+  registerSquadNumberRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
