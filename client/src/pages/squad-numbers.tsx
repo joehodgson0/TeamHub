@@ -1,0 +1,342 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/hooks/use-auth";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { getCurrentSeason } from "@/lib/season";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+type TeamOption = { id: string; name: string; clubId: string; ageGroup: string };
+type Allocation = {
+  id: string;
+  playerId: string | null;
+  playerName?: string | null;
+  number: number;
+  status: string;
+  season: string;
+};
+type Board = {
+  teamId: string;
+  clubId: string;
+  teamName: string;
+  season: string;
+  min: number;
+  max: number;
+  availableNumbers: number[];
+  canManage: boolean;
+  children: Array<{ playerId: string; playerName: string; allocation: Allocation | null }>;
+  allocations: Allocation[];
+  history: Array<{ id: string; toNumber: number | null; toStatus: string; createdAt: string }>;
+};
+
+export default function SquadNumbersPage() {
+  const { user, hasRole, isClubManager } = useAuth();
+  const { toast } = useToast();
+  const season = getCurrentSeason();
+  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string>("");
+  const [reserveNumber, setReserveNumber] = useState("");
+  const [amendNumber, setAmendNumber] = useState("");
+  const [rangeMin, setRangeMin] = useState("1");
+  const [rangeMax, setRangeMax] = useState("99");
+
+  const teamsQuery = useQuery<{ success: boolean; teams: TeamOption[] }>({
+    queryKey: ["/api/squad-numbers/teams"],
+  });
+  const teams = teamsQuery.data?.teams ?? [];
+  const teamId = selectedTeamId || teams[0]?.id || "";
+
+  const boardQuery = useQuery<{ success: boolean; board: Board }>({
+    queryKey: ["/api/teams", teamId, "squad-numbers"],
+    enabled: Boolean(teamId),
+  });
+  const board = boardQuery.data?.board;
+  const children = board?.children ?? [];
+  const playerId = selectedPlayerId || children[0]?.playerId || "";
+  const selectedChild = children.find((child) => child.playerId === playerId);
+
+  const clubId = user?.activeClubId || user?.clubId;
+  const rangeQuery = useQuery<{ success: boolean; range: { min: number; max: number } }>({
+    queryKey: ["/api/clubs", clubId, "squad-number-range"],
+    enabled: Boolean(clubId && isClubManager),
+  });
+
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["/api/teams", teamId, "squad-numbers"] });
+    await queryClient.invalidateQueries({ queryKey: ["/api/squad-numbers/teams"] });
+  };
+
+  const requestMutation = useMutation({
+    mutationFn: async (number: number) => {
+      const response = await apiRequest("POST", `/api/players/${playerId}/squad-number-requests`, { number, season });
+      const result = await response.json();
+      if (!result.success) throw new Error(result.error);
+      return result.allocation;
+    },
+    onSuccess: async (allocation) => {
+      toast({ title: "Number requested", description: `Squad number ${allocation.number} is waiting for staff approval.` });
+      await invalidate();
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not request number", description: error.message }),
+  });
+
+  const reserveMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/teams/${teamId}/squad-numbers/reserve`, {
+        number: Number(reserveNumber),
+        season,
+      });
+      const result = await response.json();
+      if (!result.success) throw new Error(result.error);
+      return result.allocation;
+    },
+    onSuccess: async (allocation) => {
+      toast({ title: "Number reserved", description: `Squad number ${allocation.number} is now reserved.` });
+      setReserveNumber("");
+      await invalidate();
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not reserve number", description: error.message }),
+  });
+
+  const actionMutation = useMutation({
+    mutationFn: async ({ path, body }: { path: string; body?: unknown }) => {
+      const response = await apiRequest("POST", path, body ?? {});
+      const result = await response.json();
+      if (!result.success) throw new Error(result.error);
+      return result.allocation;
+    },
+    onSuccess: async () => {
+      await invalidate();
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Squad number update failed", description: error.message }),
+  });
+
+  const rangeMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("PUT", `/api/clubs/${clubId}/squad-number-range`, {
+        min: Number(rangeMin),
+        max: Number(rangeMax),
+      });
+      const result = await response.json();
+      if (!result.success) throw new Error(result.error);
+      return result.range;
+    },
+    onSuccess: async () => {
+      toast({ title: "Range updated", description: "The club squad-number range has been saved." });
+      await queryClient.invalidateQueries({ queryKey: ["/api/clubs", clubId, "squad-number-range"] });
+      await invalidate();
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not update range", description: error.message }),
+  });
+
+  const pending = useMemo(
+    () => (board?.allocations ?? []).filter((row) => row.status === "requested"),
+    [board],
+  );
+
+  return (
+    <div className="space-y-6" data-testid="squad-numbers-page">
+      <div>
+        <h1 className="text-2xl font-bold" data-testid="heading-squad-numbers">Squad numbers</h1>
+        <p className="text-sm text-muted-foreground">
+          Numbers are unique for each team and season. The default range is {board?.min ?? 1}–{board?.max ?? 99}.
+        </p>
+      </div>
+
+      {teams.length > 1 && (
+        <div className="max-w-sm space-y-2">
+          <Label htmlFor="squad-team">Team</Label>
+          <select
+            id="squad-team"
+            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            value={teamId}
+            onChange={(event) => setSelectedTeamId(event.target.value)}
+            data-testid="select-squad-team"
+          >
+            {teams.map((team) => (
+              <option key={team.id} value={team.id}>{team.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {boardQuery.isLoading || teamsQuery.isLoading ? (
+        <p className="text-muted-foreground">Loading squad numbers…</p>
+      ) : !board ? (
+        <p className="text-muted-foreground">No team is available for squad numbers yet.</p>
+      ) : (
+        <>
+          {hasRole("parent") && children.length > 0 && (
+            <Card data-testid="card-parent-squad-numbers">
+              <CardHeader>
+                <CardTitle>Request a number</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {children.length > 1 && (
+                  <select
+                    className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm"
+                    value={playerId}
+                    onChange={(event) => setSelectedPlayerId(event.target.value)}
+                    data-testid="select-squad-child"
+                  >
+                    {children.map((child) => (
+                      <option key={child.playerId} value={child.playerId}>{child.playerName}</option>
+                    ))}
+                  </select>
+                )}
+                <p data-testid="text-child-squad-status">
+                  {selectedChild?.playerName}: {selectedChild?.allocation
+                    ? `number ${selectedChild.allocation.number} (${selectedChild.allocation.status})`
+                    : "no number requested yet"}
+                </p>
+                <div>
+                  <p className="mb-2 text-sm font-medium">Available numbers</p>
+                  <div className="flex flex-wrap gap-2" data-testid="list-available-squad-numbers">
+                    {board.availableNumbers.map((number) => (
+                      <Button
+                        key={number}
+                        size="sm"
+                        variant="outline"
+                        disabled={!playerId || Boolean(selectedChild?.allocation) || requestMutation.isPending}
+                        onClick={() => requestMutation.mutate(number)}
+                        data-testid={`button-request-squad-number-${number}`}
+                      >
+                        {number}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {board.canManage && (
+            <Card data-testid="card-staff-squad-numbers">
+              <CardHeader>
+                <CardTitle>Staff allocation</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex flex-wrap items-end gap-2">
+                  <div>
+                    <Label htmlFor="reserve-number">Reserve a number</Label>
+                    <Input
+                      id="reserve-number"
+                      value={reserveNumber}
+                      onChange={(event) => setReserveNumber(event.target.value)}
+                      className="w-28"
+                      data-testid="input-reserve-squad-number"
+                    />
+                  </div>
+                  <Button
+                    onClick={() => reserveMutation.mutate()}
+                    disabled={!reserveNumber || reserveMutation.isPending}
+                    data-testid="button-reserve-squad-number"
+                  >
+                    Reserve
+                  </Button>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Pending requests</p>
+                  {pending.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No pending requests.</p>
+                  ) : pending.map((row) => (
+                    <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3" data-testid={`pending-squad-request-${row.id}`}>
+                      <p>{row.playerName || "Player"} requested {row.number}</p>
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/approve` })} data-testid={`button-approve-squad-number-${row.number}`}>
+                          Approve
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/reject` })}>
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-sm font-medium">Current allocations</p>
+                  {(board.allocations.filter((row) => ["requested", "reserved", "approved"].includes(row.status))).map((row) => (
+                    <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3" data-testid={`squad-allocation-${row.number}`}>
+                      <div className="flex items-center gap-2">
+                        <Badge>{row.number}</Badge>
+                        <span>{row.playerName || "Reserved"}</span>
+                        <Badge variant="secondary">{row.status}</Badge>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {row.status === "reserved" && row.playerId && (
+                          <Button size="sm" onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/approve` })}>
+                            Approve
+                          </Button>
+                        )}
+                        <Input
+                          className="w-20"
+                          placeholder="New #"
+                          value={amendNumber}
+                          onChange={(event) => setAmendNumber(event.target.value)}
+                          data-testid={`input-amend-squad-number-${row.number}`}
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/amend`, body: { number: Number(amendNumber) } })}
+                          data-testid={`button-amend-squad-number-${row.number}`}
+                        >
+                          Amend
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/release` })}
+                          data-testid={`button-release-squad-number-${row.number}`}
+                        >
+                          Release
+                        </Button>
+                        {row.status === "approved" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/carry-over` })}
+                          >
+                            Carry over
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {isClubManager && (
+            <Card data-testid="card-squad-number-range">
+              <CardHeader>
+                <CardTitle>Club number range</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-end gap-2">
+                <div>
+                  <Label htmlFor="range-min">Minimum</Label>
+                  <Input id="range-min" className="w-24" value={rangeMin} onChange={(event) => setRangeMin(event.target.value)} />
+                </div>
+                <div>
+                  <Label htmlFor="range-max">Maximum</Label>
+                  <Input id="range-max" className="w-24" value={rangeMax} onChange={(event) => setRangeMax(event.target.value)} />
+                </div>
+                <Button onClick={() => rangeMutation.mutate()} data-testid="button-save-squad-range">Save range</Button>
+                {rangeQuery.data?.range && (
+                  <p className="text-sm text-muted-foreground">Current range: {rangeQuery.data.range.min}–{rangeQuery.data.range.max}</p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

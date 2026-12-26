@@ -38,6 +38,15 @@ set `SESSION_CROSS_SITE=true`.
 Origin or Host. It does not read club data. A `clubId` query value is ignored,
 and a brand header cannot grant access to another club.
 
+## Squad numbers (FR-06)
+
+Signed-in parents, coaches and club managers use `/squad-numbers` on both the
+TeamHub and TiDI websites. Parents can see available numbers for their child’s
+team and request one. Assigned coaches and club managers can reserve, approve,
+amend, release and carry numbers over. Numbers are unique per team and season.
+Apply `migrations/0009_squad_number_allocation.sql` with the other checked-in
+SQL migrations, or `npm run db:push` on a local database.
+
 ## Brand flag
 
 `VITE_BRAND=tidi` (set by `.env.tidi` when Vite runs with `--mode tidi`)

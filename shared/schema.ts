@@ -325,6 +325,8 @@ export const clubs = pgTable("clubs", {
   platformFeeBps: integer("platform_fee_bps").notNull().default(0),
   // Null means trial membership does not expire. Scope is club-level.
   trialExpiryDays: integer("trial_expiry_days"),
+  squadNumberMin: integer("squad_number_min").notNull().default(1),
+  squadNumberMax: integer("squad_number_max").notNull().default(99),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -1100,6 +1102,86 @@ export const trialExpirySettingsSchema = z.object({
   trialExpiryDays: z.number().int().positive().nullable(),
 });
 
+export const squadNumberStatusEnum = z.enum(["requested", "reserved", "approved", "rejected", "released"]);
+export type SquadNumberStatus = z.infer<typeof squadNumberStatusEnum>;
+
+export const squadNumberAllocations = pgTable(
+  "squad_number_allocations",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    playerId: varchar("player_id").references(() => players.id, { onDelete: "cascade" }),
+    season: varchar("season").notNull(),
+    number: integer("number").notNull(),
+    status: varchar("status").$type<SquadNumberStatus>().notNull(),
+    requestedBy: varchar("requested_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedBy: varchar("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_squad_number_allocations_team_season").on(table.teamId, table.season),
+    index("IDX_squad_number_allocations_player").on(table.playerId),
+    index("IDX_squad_number_allocations_club").on(table.clubId),
+    uniqueIndex("IDX_squad_number_active_number")
+      .on(table.teamId, table.season, table.number)
+      .where(sql`${table.status} in ('requested', 'reserved', 'approved')`),
+    uniqueIndex("IDX_squad_number_active_player")
+      .on(table.teamId, table.season, table.playerId)
+      .where(sql`${table.playerId} is not null and ${table.status} in ('requested', 'reserved', 'approved')`),
+    check("squad_number_allocations_status_check", sql`${table.status} in ('requested', 'reserved', 'approved', 'rejected', 'released')`),
+    check("squad_number_allocations_number_check", sql`${table.number} > 0`),
+  ],
+);
+
+export const squadNumberHistory = pgTable(
+  "squad_number_history",
+  {
+    id: varchar("id").primaryKey(),
+    allocationId: varchar("allocation_id").notNull().references(() => squadNumberAllocations.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "cascade" }),
+    playerId: varchar("player_id").references(() => players.id, { onDelete: "set null" }),
+    season: varchar("season").notNull(),
+    fromNumber: integer("from_number"),
+    toNumber: integer("to_number"),
+    fromStatus: varchar("from_status"),
+    toStatus: varchar("to_status").notNull(),
+    actorUserId: varchar("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_squad_number_history_allocation").on(table.allocationId),
+    index("IDX_squad_number_history_team_season").on(table.teamId, table.season),
+  ],
+);
+
+export const squadNumberRequestSchema = z.object({
+  number: z.number().int().positive(),
+  season: z.string().regex(/^\d{4}\/\d{2}$/).optional(),
+});
+export const squadNumberReserveSchema = z.object({
+  number: z.number().int().positive(),
+  playerId: z.string().min(1).optional().nullable(),
+  season: z.string().regex(/^\d{4}\/\d{2}$/).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+export const squadNumberAmendSchema = z.object({
+  number: z.number().int().positive(),
+});
+export const squadNumberCarryOverSchema = z.object({
+  season: z.string().regex(/^\d{4}\/\d{2}$/).optional(),
+});
+export const squadNumberRangeSchema = z.object({
+  min: z.number().int().positive(),
+  max: z.number().int().positive(),
+}).refine((value) => value.max >= value.min, {
+  message: "Maximum squad number must be at least the minimum",
+  path: ["max"],
+});
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -1142,6 +1224,8 @@ export type PaymentWaiver = typeof paymentWaivers.$inferSelect;
 export type ClubPolicy = typeof clubPolicies.$inferSelect;
 export type ClubPolicyVersion = typeof clubPolicyVersions.$inferSelect;
 export type PolicyResponse = typeof policyResponses.$inferSelect;
+export type SquadNumberAllocation = typeof squadNumberAllocations.$inferSelect;
+export type SquadNumberHistory = typeof squadNumberHistory.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;

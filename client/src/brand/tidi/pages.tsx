@@ -546,7 +546,7 @@ export function MerchandisePage() {
       <TodoNote>
         The Merchandise navigation item returns 404 on the current Squarespace site. There is no separate kit catalogue to recreate. The live store lists memberships, soccer school and awards tickets.
       </TodoNote>
-      <p className="tidi-lead">Kit ordering and squad numbers are still to be agreed with Joe. They are not part of this website yet.</p>
+      <p className="tidi-lead">Kit ordering is still to be agreed with Joe. Signed-in families and staff can request and allocate squad numbers from the Squad numbers page. The kit shop is not part of this website yet.</p>
       <p className="mt-6">
         <Link href="/store" className="tidi-text-link">View the current store listings</Link>
       </p>
