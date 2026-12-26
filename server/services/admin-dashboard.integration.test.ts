@@ -21,7 +21,7 @@ const {
   teams,
   users,
 } = await import("@shared/schema");
-const { startPlayerRegistration } = await import("./registrationService.ts");
+const { getRegistrationReadiness, startPlayerRegistration } = await import("./registrationService.ts");
 const { getCurrentSeason } = await import("@shared/season");
 const {
   exportAdminReport,
@@ -334,7 +334,9 @@ async function sourceTotals(filters: { clubId: string; teamId?: string; programm
     activeTeams: clubTeams.length,
     trialists: registrations.filter((row) => row.membershipStatus === "trialist").length,
     fullMembers: registrations.filter((row) => row.membershipStatus === "full_member").length,
-    readyForPromotion: registrations.filter((row) => row.membershipStatus === "trialist" && row.registrationStatus === "ready").length,
+    readyForPromotion: (await Promise.all(registrations
+      .filter((row) => row.membershipStatus === "trialist")
+      .map(async (row) => (await getRegistrationReadiness(row.playerId)).ready))).filter(Boolean).length,
     outstandingPolicyReacceptances: requiredPolicies.length === 0 ? 0 : clubPlayers.length,
     pendingSquadNumberRequests: pendingSquad.length,
     upcomingEvents: upcoming.length,
@@ -479,6 +481,10 @@ test("corrected source records appear in subsequent dashboard summaries and expo
   assert.equal(dashboard.totals.trialists, 0);
   assert.equal(dashboard.totals.fullMembers, 2);
   assert.equal(dashboard.totals.readyForPromotion, 0);
+  assert.equal(
+    dashboard.totals.readyForPromotion,
+    (await sourceTotals({ clubId: fixture.clubA, teamId: fixture.teamA1, season: fixture.season })).readyForPromotion,
+  );
   assert.equal(dashboard.totals.feeOutstandingPence, 0);
   assert.equal(dashboard.totals.feeAmountPaidPence, 1000);
 

@@ -26,6 +26,7 @@ import { db } from "../db";
 import { storage } from "../storage";
 import { isAssignedCoach, isClubStaff, loadActor } from "./clubAccess";
 import { getRequiredConsentState } from "./consentService";
+import { getRegistrationReadiness } from "./registrationService";
 
 export class AdminDashboardError extends Error {
   constructor(
@@ -225,9 +226,22 @@ async function loadScopedRecords(scope: ResolvedScope) {
     outstandingByPlayer.set(player.id, consent.outstanding.length);
   }
 
+  const liveRegistrations: PlayerRegistration[] = [];
+  for (const registration of registrations) {
+    if (registration.membershipStatus !== "trialist") {
+      liveRegistrations.push(registration);
+      continue;
+    }
+    const readiness = await getRegistrationReadiness(registration.playerId);
+    liveRegistrations.push({
+      ...registration,
+      registrationStatus: readiness.ready ? "ready" : (registration.registrationStatus === "ready" ? "in_progress" : registration.registrationStatus),
+    });
+  }
+
   return {
     players: clubPlayers,
-    registrations,
+    registrations: liveRegistrations,
     allocations,
     events: clubEvents,
     assignments,
