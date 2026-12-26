@@ -185,6 +185,9 @@ export class DatabaseStorage implements IStorage {
 
       if (activeMembershipRoles) {
         roles = [...activeMembershipRoles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
+        if (user.roles?.includes("finance")) {
+          roles = [...new Set([...roles, "finance"])];
+        }
         if (activeMembershipRoles.includes("clubManager")) {
           // A club manager receives coach-level tools only inside the selected club.
           roles = [...new Set([...roles, "coach"])];
@@ -194,6 +197,8 @@ export class DatabaseStorage implements IStorage {
       }
     } else if (user.roles?.includes("admin")) {
       roles = ["admin"];
+    } else if (user.roles?.includes("finance")) {
+      roles = ["finance"];
     }
     return {
       ...this.normalizeUser(user),

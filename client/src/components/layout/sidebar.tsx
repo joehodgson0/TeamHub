@@ -16,10 +16,12 @@ import {
   FileText,
   Users,
   Hash,
+  LayoutList,
 } from "lucide-react";
 
 const navigationItems = [
   { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["coach", "parent"] },
+  { path: "/administration", label: "Administration", icon: LayoutList, roles: ["coach", "admin", "clubManager", "finance"] },
   { path: "/club", label: "Club Admin", icon: Building, roles: ["admin"] },
   { path: "/team", label: "Team", icon: Users, roles: ["coach", "parent"] },
   { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent", "clubManager"] },
@@ -76,7 +78,7 @@ export default function Sidebar() {
           </Button>
         )}
         {navigationItems
-          .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager")))
+          .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager" | "finance")))
           .map((item) => {
           const Icon = item.icon;
           return (
