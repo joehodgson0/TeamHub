@@ -4,6 +4,7 @@ import TeamStatsWidget from "@/components/dashboard/team-stats-widget";
 import MatchResultsWidget from "@/components/dashboard/match-results-widget";
 import TeamPostsWidget from "@/components/dashboard/team-posts-widget";
 import FeesWidget from "@/components/dashboard/fees-widget";
+import RegistrationActionsWidget from "@/components/dashboard/registration-actions-widget";
 
 export default function Dashboard() {
 
@@ -12,6 +13,8 @@ export default function Dashboard() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold" data-testid="heading-dashboard">Dashboard</h1>
       </div>
+
+      <RegistrationActionsWidget />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         <UpcomingEventsWidget />

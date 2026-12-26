@@ -12,15 +12,21 @@ import {
   PoundSterling,
   Receipt,
   ShieldCheck,
+  ClipboardList,
+  FileText,
+  Users,
 } from "lucide-react";
 
 const navigationItems = [
   { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["coach", "parent"] },
   { path: "/club", label: "Club Admin", icon: Building, roles: ["admin"] },
+  { path: "/team", label: "Team", icon: Users, roles: ["coach", "parent"] },
   { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent"] },
   { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck, roles: ["coach", "parent", "admin", "clubManager"] },
+  { path: "/policies", label: "Policies", icon: FileText, roles: ["admin", "clubManager"] },
+  { path: "/dependents", label: "Dependents", icon: ClipboardList, roles: ["parent"] },
   { path: "/posts", label: "Posts", icon: Megaphone, roles: ["coach", "parent"] },
   { path: "/settings", label: "Settings", icon: Settings, roles: ["coach", "parent"] },
 ];

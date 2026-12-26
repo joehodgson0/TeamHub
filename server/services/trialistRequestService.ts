@@ -2,8 +2,9 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, lte, or } from "drizzle-orm";
 import { db } from "../db";
 import { getEmailProvider } from "../email";
-import { players, playerGuardians, teams, trialistRequests, users } from "@shared/schema";
+import { playerRegistrations, players, playerGuardians, teams, trialistRequests, users } from "@shared/schema";
 import { dependentDateKey, normalizeDependentName } from "./dependentIdentity";
+import { markAcceptedTrialist } from "./registrationService";
 
 const TRIALIST_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -338,18 +339,21 @@ export async function acceptTrialistInvitation(params: {
       .where(eq(trialistRequests.id, request.id));
 
     return { role: "parent" as const, team, player, linkedExistingDependent: false, isTrialist: true };
+  }).then(async (result: { player: { id: string } }) => {
+    await markAcceptedTrialist(result.player.id);
+    return result;
   });
 }
 
 export async function getTrialistPlayerIds(teamId: string) {
   try {
-    const rows: { playerId: string | null }[] = await db.select({ playerId: trialistRequests.acceptedPlayerId })
-      .from(trialistRequests)
+    const rows = await db.select({ playerId: playerRegistrations.playerId })
+      .from(playerRegistrations)
       .where(and(
-        eq(trialistRequests.teamId, teamId),
-        eq(trialistRequests.status, "accepted"),
+        eq(playerRegistrations.teamId, teamId),
+        eq(playerRegistrations.membershipStatus, "trialist"),
       ));
-    return rows.flatMap(({ playerId }) => playerId ? [playerId] : []);
+    return rows.map(({ playerId }: { playerId: string }) => playerId);
   } catch (error: any) {
     if (error?.code === "42P01") return [];
     throw error;
