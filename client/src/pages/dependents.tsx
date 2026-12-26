@@ -34,6 +34,25 @@ export default function Dependents() {
   });
 
   const teams = teamsData?.teams || [];
+  const teamIds = [...new Set(players.map((player) => player.teamId))];
+  const squadQueries = useQuery({
+    queryKey: ["/api/dependents/squad-numbers", teamIds.join(",")],
+    enabled: teamIds.length > 0,
+    queryFn: async () => {
+      const boards = await Promise.all(teamIds.map(async (teamId) => {
+        const response = await fetch(`/api/teams/${teamId}/squad-numbers`, { credentials: "include" });
+        const body = await response.json();
+        return body.board;
+      }));
+      const numbers = new Map<string, number>();
+      for (const board of boards) {
+        for (const child of board?.children ?? []) {
+          if (child.allocation?.status === "approved") numbers.set(child.playerId, child.allocation.number);
+        }
+      }
+      return numbers;
+    },
+  });
 
   const getPlayerTeam = (teamId: string): Team | undefined => {
     return teams.find((team: Team) => team.id === teamId);
@@ -118,8 +137,13 @@ export default function Dependents() {
                         </span>
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h4 className="font-medium" data-testid={`player-name-${player.id}`}>
+                        <h4 className="font-medium flex items-center gap-2" data-testid={`player-name-${player.id}`}>
                           {player.name}
+                          {squadQueries.data?.get(player.id) != null && (
+                            <Badge variant="outline" data-testid={`dependent-squad-number-${player.id}`}>
+                              #{squadQueries.data.get(player.id)}
+                            </Badge>
+                          )}
                         </h4>
                         <div className="flex items-center space-x-2 text-sm text-muted-foreground">
                           <span data-testid={`player-team-${player.id}`}>

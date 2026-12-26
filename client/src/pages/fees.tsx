@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
@@ -281,12 +282,12 @@ function MyFees() {
   </div>;
 }
 
-function ManagerFees({ clubId }: { clubId: string }) {
-  const teamsQuery = useQuery({ queryKey: [`/api/teams/club/${clubId}`], enabled: !!clubId });
-  const plansQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/plans`], enabled: !!clubId });
+function ManagerFees({ clubId, highlightedAssignmentId, canMutateFees }: { clubId: string; highlightedAssignmentId: string; canMutateFees: boolean }) {
+  const teamsQuery = useQuery({ queryKey: [`/api/teams/club/${clubId}`], enabled: !!clubId && canMutateFees });
+  const plansQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/plans`], enabled: !!clubId && canMutateFees });
   const overviewQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/overview`], enabled: !!clubId });
-  const refundsQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/refunds`], enabled: !!clubId });
-  const payoutQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/payment-account`], enabled: !!clubId });
+  const refundsQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/refunds`], enabled: !!clubId && canMutateFees });
+  const payoutQuery = useQuery({ queryKey: [`/api/club-manager/fees/${clubId}/payment-account`], enabled: !!clubId && canMutateFees });
   const [planName, setPlanName] = useState("");
   const [description, setDescription] = useState("");
   const [audience, setAudience] = useState("parent");
@@ -365,6 +366,11 @@ function ManagerFees({ clubId }: { clubId: string }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [`/api/club-manager/fees/${clubId}/refunds`] }),
   });
   if (!clubId) return <div className="rounded-xl border border-dashed p-8 text-center"><Building2Notice /><p className="mt-3 font-semibold">Choose an active club</p><p className="mt-1 text-sm text-muted-foreground">Club access is required to set fee schedules.</p></div>;
+  if (!canMutateFees) {
+    return <Card><CardHeader><CardTitle className="text-lg">Individual fee status</CardTitle><CardDescription>Outstanding balances for this club. Finance staff can review amounts without changing schedules.</CardDescription></CardHeader><CardContent className="space-y-3">
+      {overviewQuery.isLoading ? <LoadingRows /> : overviewQuery.isError ? <ErrorPanel retry={() => overviewQuery.refetch()} /> : overview.length === 0 ? <p className="rounded-lg border border-dashed p-7 text-center text-sm text-muted-foreground">Assignments will appear here once fees are allocated.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs uppercase tracking-wider text-muted-foreground"><th className="px-3 py-3">Member</th><th className="px-3 py-3">Fee</th><th className="px-3 py-3">Due</th><th className="px-3 py-3">Paid / due</th><th className="px-3 py-3">Status</th></tr></thead><tbody>{overview.map((assignment) => <tr className={`border-b last:border-0 ${assignment.id === highlightedAssignmentId ? "bg-primary/10" : ""}`} key={assignment.id} data-testid={`fee-assignment-${assignment.id}`}><td className="px-3 py-3 font-medium">{assignment.player?.name || "Member"}</td><td className="px-3 py-3">{assignment.fee?.name || assignment.feeName || "Fee"}</td><td className="px-3 py-3">{dueDateLabel(assignment.dueDate)}</td><td className="px-3 py-3">{cash(assignment.amountPaid)} / {cash(assignment.amountDue)}</td><td className="px-3 py-3"><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></td></tr>)}</tbody></table></div>}
+    </CardContent></Card>;
+  }
   return <div className="space-y-5">
     <Card><CardHeader><CardTitle className="text-lg">Club payouts with Stripe</CardTitle><CardDescription>Stripe collects the club’s bank details through its secure onboarding. {productName} stores only the connected account reference and payout status.</CardDescription></CardHeader><CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
@@ -391,7 +397,7 @@ function ManagerFees({ clubId }: { clubId: string }) {
       </CardContent></Card>
     </div>
     <Card><CardHeader><CardTitle className="text-lg">Individual fee status</CardTitle><CardDescription>Review balances and cancel an unpaid assignment when needed.</CardDescription></CardHeader><CardContent className="space-y-3">
-      {overviewQuery.isLoading ? <LoadingRows /> : overviewQuery.isError ? <ErrorPanel retry={() => overviewQuery.refetch()} /> : overview.length === 0 ? <p className="rounded-lg border border-dashed p-7 text-center text-sm text-muted-foreground">Assignments will appear here once fees are allocated.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs uppercase tracking-wider text-muted-foreground"><th className="px-3 py-3">Member</th><th className="px-3 py-3">Fee</th><th className="px-3 py-3">Due</th><th className="px-3 py-3">Paid / due</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{overview.map((assignment) => <tr className="border-b last:border-0" key={assignment.id}><td className="px-3 py-3 font-medium">{assignment.player?.name || [assignment.payer?.firstName, assignment.payer?.lastName].filter(Boolean).join(" ") || "Member"}</td><td className="px-3 py-3">{assignment.fee?.name || assignment.feeName || "Fee"}</td><td className="px-3 py-3">{dueDateLabel(assignment.dueDate)}</td><td className="px-3 py-3">{cash(assignment.amountPaid)} / {cash(assignment.amountDue)}</td><td className="px-3 py-3"><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></td><td className="px-3 py-3"><Button variant="outline" size="sm" disabled={cancel.isPending || ["paid", "cancelled", "canceled"].includes(assignment.status)} onClick={() => cancel.mutate(assignment)}>Cancel</Button></td></tr>)}</tbody></table></div>}
+      {overviewQuery.isLoading ? <LoadingRows /> : overviewQuery.isError ? <ErrorPanel retry={() => overviewQuery.refetch()} /> : overview.length === 0 ? <p className="rounded-lg border border-dashed p-7 text-center text-sm text-muted-foreground">Assignments will appear here once fees are allocated.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs uppercase tracking-wider text-muted-foreground"><th className="px-3 py-3">Member</th><th className="px-3 py-3">Fee</th><th className="px-3 py-3">Due</th><th className="px-3 py-3">Paid / due</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{overview.map((assignment) => <tr className={`border-b last:border-0 ${assignment.id === highlightedAssignmentId ? "bg-primary/10" : ""}`} key={assignment.id} data-testid={`fee-assignment-${assignment.id}`}><td className="px-3 py-3 font-medium">{assignment.player?.name || [assignment.payer?.firstName, assignment.payer?.lastName].filter(Boolean).join(" ") || "Member"}</td><td className="px-3 py-3">{assignment.fee?.name || assignment.feeName || "Fee"}</td><td className="px-3 py-3">{dueDateLabel(assignment.dueDate)}</td><td className="px-3 py-3">{cash(assignment.amountPaid)} / {cash(assignment.amountDue)}</td><td className="px-3 py-3"><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></td><td className="px-3 py-3">{canMutateFees ? <Button variant="outline" size="sm" disabled={cancel.isPending || ["paid", "cancelled", "canceled"].includes(assignment.status)} onClick={() => cancel.mutate(assignment)}>Cancel</Button> : <span className="text-xs text-muted-foreground">View only</span>}</td></tr>)}</tbody></table></div>}
       {cancel.isError && <p role="alert" className="text-sm text-destructive">{cancel.error.message}</p>}
     </CardContent></Card>
     <Card><CardHeader><CardTitle className="text-lg">Refund requests</CardTitle><CardDescription>Review requests submitted by members.</CardDescription></CardHeader><CardContent className="space-y-3">
@@ -419,18 +425,22 @@ export default function Fees() {
   useEffect(() => {
     if (!clubId && availableClubs[0]?.id) setClubId(String(availableClubs[0].id));
   }, [clubId, availableClubs]);
+  const search = useSearch();
+  const feeParams = new URLSearchParams(search);
+  const highlightedAssignmentId = feeParams.get("assignmentId") || "";
   const canManage = isAdmin || memberships.some((membership: AnyRecord) => Array.isArray(membership.roles) && membership.roles.includes("clubManager"));
+  const isFinance = Boolean(user?.roles?.includes("finance"));
   const activate = useMutation({ mutationFn: (id: string) => apiRequest("POST", "/api/auth/active-club", { clubId: id }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/auth/user-session"] }) });
-  const isStaff = canManage || user?.roles?.includes("coach");
+  const isStaff = canManage || user?.roles?.includes("coach") || isFinance;
   return <div className="page-enter space-y-7 pb-8" data-testid="fees-page">
     <div className="flex flex-col gap-4 border-b border-border pb-6 lg:flex-row lg:items-end lg:justify-between"><div><p className="mb-2 text-xs font-bold uppercase tracking-[.2em] text-primary">Club finances</p><h1 className="text-3xl font-extrabold">Fees & balances</h1><p className="mt-1 text-muted-foreground">Clear schedules for the club. Clear next steps for every family.</p></div>
       {canManage && availableClubs.length > 0 && <div className="flex flex-col gap-2 sm:flex-row sm:items-end"><div className="space-y-1"><Label htmlFor="active-fee-club" className="text-xs">Active club</Label><select id="active-fee-club" className="h-10 min-w-52 rounded-md border border-input bg-background px-3 text-sm" value={clubId} onChange={(e) => { setClubId(e.target.value); activate.mutate(e.target.value); }}><option value="">Choose a club</option>{availableClubs.map((club: AnyRecord) => <option key={club.id} value={club.id}>{club.name || `Club ${club.id}`}</option>)}</select></div></div>}
     </div>
     {activate.isError && <p role="alert" className="text-sm text-destructive">{activate.error.message}</p>}
-    <Tabs defaultValue={canManage ? "club-tools" : "my-fees"} className="space-y-5">
+    <Tabs defaultValue={canManage || isFinance ? "club-tools" : "my-fees"} className="space-y-5">
       {isStaff && <TabsList className="h-auto flex-wrap justify-start gap-1 rounded-xl bg-secondary/70 p-1"><TabsTrigger value="club-tools" className="rounded-lg">Club fee controls</TabsTrigger></TabsList>}
       <TabsList className="h-auto flex-wrap justify-start gap-1 rounded-xl bg-secondary/70 p-1"><TabsTrigger value="my-fees" className="rounded-lg">My next fees</TabsTrigger></TabsList>
-      {isStaff && <TabsContent value="club-tools"><ManagerFees clubId={clubId} /></TabsContent>}
+      {isStaff && <TabsContent value="club-tools"><ManagerFees clubId={clubId} highlightedAssignmentId={highlightedAssignmentId} canMutateFees={canManage} /></TabsContent>}
       <TabsContent value="my-fees"><MyFees /></TabsContent>
     </Tabs>
      <p className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="h-4 w-4 shrink-0 text-primary" />Stripe handles payment details and club payout bank information. Development test simulations are labelled separately from real Stripe payments.</p>

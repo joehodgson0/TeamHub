@@ -1173,6 +1173,9 @@ export const squadNumberReserveSchema = z.object({
 export const squadNumberAmendSchema = z.object({
   number: z.number().int().positive(),
 });
+export const squadNumberAssignSchema = z.object({
+  playerId: z.string().min(1),
+});
 export const squadNumberCarryOverSchema = z.object({
   season: z.string().regex(/^\d{4}\/\d{2}$/).optional(),
 });

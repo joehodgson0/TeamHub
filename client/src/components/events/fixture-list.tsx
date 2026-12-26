@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -183,8 +184,13 @@ function PlayerAvailabilityBreakdown({ fixture, canManage }: { fixture: any; can
   );
 }
 
+type CalendarFilter = "all" | "club" | "team" | "fixtures" | "socials";
+
 export default function FixtureList() {
-  const { user, hasRole } = useAuth();
+  const { user, hasRole, isClubManager } = useAuth();
+  const search = useSearch();
+  const focusEventId = new URLSearchParams(search).get("eventId") || "";
+  const [calendarFilter, setCalendarFilter] = useState<CalendarFilter>("all");
   const { toast } = useToast();
   const [eventView, setEventView] = useState<"upcoming" | "past">("upcoming");
   const [editingFixture, setEditingFixture] = useState<any | null>(null);
@@ -308,6 +314,13 @@ export default function FixtureList() {
     const now = new Date();
     return events
       .filter((event) => eventView === "upcoming" ? event.endTime >= now : event.endTime < now)
+      .filter((event) => {
+        if (calendarFilter === "club") return isClubWideEvent(event);
+        if (calendarFilter === "team") return Boolean(event.teamId);
+        if (calendarFilter === "fixtures") return event.type === "match" || event.type === "tournament";
+        if (calendarFilter === "socials") return event.type === "social";
+        return true;
+      })
       .sort((a, b) => eventView === "upcoming"
         ? a.startTime.getTime() - b.startTime.getTime()
         : b.startTime.getTime() - a.startTime.getTime());
@@ -319,6 +332,7 @@ export default function FixtureList() {
 
   // Check if coach can manage this specific fixture
   const canManageFixture = (fixture: any) => {
+    if (isClubWideEvent(fixture)) return isClubManager;
     return isCoach && user?.teamIds?.includes(fixture.teamId);
   };
 
@@ -386,8 +400,9 @@ export default function FixtureList() {
   return (
     <>
       <Card data-testid="card-fixtures">
-        <CardHeader className="flex flex-row items-center justify-between gap-3">
-          <CardTitle>Events & Fixtures</CardTitle>
+        <CardHeader className="flex flex-col gap-3">
+          <div className="flex flex-row items-center justify-between gap-3">
+          <CardTitle>Calendar</CardTitle>
           <div className="flex rounded-md border border-border p-1" aria-label="Filter events">
             <Button
               type="button"
@@ -407,6 +422,27 @@ export default function FixtureList() {
             >
               Past
             </Button>
+          </div>
+          </div>
+          <div className="flex flex-wrap gap-2" data-testid="calendar-scope-filters">
+            {([
+              ["all", "All"],
+              ["club", "Club-wide"],
+              ["team", "Team"],
+              ["fixtures", "Fixtures"],
+              ["socials", "Socials"],
+            ] as Array<[CalendarFilter, string]>).map(([value, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={calendarFilter === value ? "default" : "outline"}
+                onClick={() => setCalendarFilter(value)}
+                data-testid={`filter-calendar-${value}`}
+              >
+                {label}
+              </Button>
+            ))}
           </div>
         </CardHeader>
         <CardContent>
@@ -431,7 +467,7 @@ export default function FixtureList() {
                 return (
                   <div
                     key={fixture.id}
-                    className="border border-border rounded-lg p-4 hover:bg-muted/50 transition-colors"
+                    className={`border rounded-lg p-4 hover:bg-muted/50 transition-colors ${focusEventId === fixture.id ? "border-primary ring-2 ring-primary/30" : "border-border"}`}
                     data-testid={`fixture-${fixture.id}`}
                   >
                     <div className="flex items-center justify-between mb-3">
@@ -540,6 +576,12 @@ export default function FixtureList() {
                           {fixture.additionalInfo}
                         </p>
                       </div>
+                    )}
+
+                    {isClubWideEvent(fixture) && (
+                      <p className="pt-3 border-t border-border text-sm text-muted-foreground" data-testid={`club-wide-rsvp-note-${fixture.id}`}>
+                        Availability and RSVP are not required for club-wide events. These dates are for information across the club.
+                      </p>
                     )}
 
                     {fixture.teamId && (

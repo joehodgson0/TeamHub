@@ -1,4 +1,5 @@
 import { FormEvent, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
@@ -12,7 +13,10 @@ import { Switch } from "@/components/ui/switch";
 
 export default function PoliciesPage() {
   const { user } = useAuth();
-  const clubId = user?.activeClubId || user?.clubId || "";
+  const search = useSearch();
+  const params = new URLSearchParams(search);
+  const focusPlayerId = params.get("playerId") || "";
+  const clubId = params.get("clubId") || user?.activeClubId || user?.clubId || "";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [required, setRequired] = useState(true);
@@ -150,8 +154,8 @@ export default function PoliciesPage() {
       <Card>
         <CardHeader><CardTitle>Registration readiness</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          {readinessRows.length === 0 ? <p className="text-sm text-muted-foreground">No players found for the first club team yet.</p> : readinessRows.map((row: any) => (
-            <div key={row.playerId} className="rounded-lg border p-3 space-y-2">
+          {readinessRows.filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId).length === 0 ? <p className="text-sm text-muted-foreground">No players found for the first club team yet.</p> : readinessRows.filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId).map((row: any) => (
+            <div key={row.playerId} className={`rounded-lg border p-3 space-y-2 ${focusPlayerId === row.playerId ? "border-primary" : ""}`}>
               <div className="flex items-center justify-between">
                 <p className="font-medium">{row.playerName}</p>
                 <Badge variant="secondary">{row.membershipStatus}</Badge>
@@ -175,13 +179,18 @@ export default function PoliciesPage() {
       <Card>
         <CardHeader><CardTitle>Outstanding consent</CardTitle></CardHeader>
         <CardContent className="space-y-2">
-          {consentRows.map((row: any) => (
-            <div key={row.playerId} className="text-sm">
+          {consentRows
+            .filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId)
+            .map((row: any) => (
+            <div key={row.playerId} className={`text-sm ${focusPlayerId === row.playerId ? "rounded-md border border-primary/40 bg-primary/5 p-2" : ""}`} data-testid={`policy-player-${row.playerId}`}>
               <span className="font-medium">{row.playerName}</span>
               {": "}
               {row.outstanding?.length ? row.outstanding.map((item: any) => policies.find((policy: any) => policy.id === item.policyId)?.title || item.policyId).join(", ") : "up to date"}
             </div>
           ))}
+          {focusPlayerId && (
+            <p className="text-sm text-muted-foreground">Showing consent for the player opened from Administration.</p>
+          )}
         </CardContent>
       </Card>
     </div>

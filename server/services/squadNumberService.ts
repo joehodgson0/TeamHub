@@ -45,15 +45,29 @@ export type SquadNumberBoard = {
   }>;
   allocations: Array<SquadNumberAllocation & { playerName: string | null }>;
   history: Array<typeof squadNumberHistory.$inferSelect>;
+  occupiedNumbers: Array<{ number: number; status: string }>;
+  teamPlayers: Array<{ id: string; name: string }>;
 };
 
-function isUniqueViolation(error: unknown): boolean {
+function uniqueViolationConstraint(error: unknown): string | null {
   let current: any = error;
   while (current) {
-    if (current.code === "23505") return true;
+    if (current.code === "23505") {
+      return String(current.constraint || current.constraint_name || current.detail || "");
+    }
     current = current.cause;
   }
-  return false;
+  return null;
+}
+
+function squadNumberConflictError(error: unknown): SquadNumberError | null {
+  const constraint = uniqueViolationConstraint(error);
+  if (constraint == null) return null;
+  const normalised = constraint.toLowerCase();
+  if (normalised.includes("active_player") || normalised.includes("player_id")) {
+    return new SquadNumberError("This child already has an active squad-number allocation for this team and season", 409);
+  }
+  return new SquadNumberError("That squad number is already taken for this team and season", 409);
 }
 
 function resolveSeason(season?: string): string {
@@ -132,9 +146,8 @@ async function insertAllocation(values: typeof squadNumberAllocations.$inferInse
     const [created] = await db.insert(squadNumberAllocations).values(values).returning();
     return created;
   } catch (error) {
-    if (isUniqueViolation(error)) {
-      throw new SquadNumberError("That squad number is already taken for this team and season", 409);
-    }
+    const conflict = squadNumberConflictError(error);
+    if (conflict) throw conflict;
     throw error;
   }
 }
@@ -170,9 +183,11 @@ export async function getSquadNumberBoard(input: {
 
   let allocations: Array<SquadNumberAllocation & { playerName: string | null }> = [];
   let history: Array<typeof squadNumberHistory.$inferSelect> = [];
+  let teamPlayers: Array<{ id: string; name: string }> = [];
   if (canManage) {
-    const teamPlayers = await storage.getPlayersByTeamId(team.id);
-    const names = new Map(teamPlayers.map((player) => [player.id, player.name]));
+    const roster = await storage.getPlayersByTeamId(team.id);
+    teamPlayers = roster.map((player) => ({ id: player.id, name: player.name }));
+    const names = new Map(roster.map((player) => [player.id, player.name]));
     const rows = await db
       .select()
       .from(squadNumberAllocations)
@@ -201,6 +216,8 @@ export async function getSquadNumberBoard(input: {
     children,
     allocations,
     history,
+    occupiedNumbers: active.map((row: SquadNumberAllocation) => ({ number: row.number, status: row.status })),
+    teamPlayers,
   };
 }
 
@@ -325,6 +342,51 @@ async function loadAllocation(allocationId: string) {
   return allocation;
 }
 
+export async function assignReservedSquadNumber(input: {
+  actorUserId: string;
+  allocationId: string;
+  playerId: string;
+}): Promise<SquadNumberAllocation> {
+  const allocation = await loadAllocation(input.allocationId);
+  await requireManage(input.actorUserId, allocation.teamId, allocation.clubId);
+  if (allocation.status !== "reserved") {
+    throw new SquadNumberError("Only a reserved squad number can be assigned to a child", 409);
+  }
+  const player = await storage.getPlayer(input.playerId);
+  if (!player || player.teamId !== allocation.teamId) {
+    throw new SquadNumberError("That player is not on this team", 400);
+  }
+  const active = await activeAllocations(allocation.teamId, allocation.season);
+  if (active.some((row: SquadNumberAllocation) => row.playerId === player.id && row.id !== allocation.id)) {
+    throw new SquadNumberError("This child already has an active squad-number allocation for this team and season", 409);
+  }
+
+  try {
+    const [updated] = await db
+      .update(squadNumberAllocations)
+      .set({
+        playerId: player.id,
+        reviewedBy: input.actorUserId,
+        updatedAt: new Date(),
+      })
+      .where(eq(squadNumberAllocations.id, allocation.id))
+      .returning();
+    await writeHistory({
+      allocation: updated,
+      actorUserId: input.actorUserId,
+      fromNumber: allocation.number,
+      toNumber: updated.number,
+      fromStatus: allocation.status,
+      toStatus: updated.status,
+    });
+    return updated;
+  } catch (error) {
+    const conflict = squadNumberConflictError(error);
+    if (conflict) throw conflict;
+    throw error;
+  }
+}
+
 export async function approveSquadNumberRequest(input: {
   actorUserId: string;
   allocationId: string;
@@ -425,9 +487,8 @@ export async function amendSquadNumber(input: {
     });
     return updated;
   } catch (error) {
-    if (isUniqueViolation(error)) {
-      throw new SquadNumberError("That squad number is already taken for this team and season", 409);
-    }
+    const conflict = squadNumberConflictError(error);
+    if (conflict) throw conflict;
     throw error;
   }
 }

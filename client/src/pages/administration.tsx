@@ -66,6 +66,7 @@ export default function AdministrationPage() {
   const [programme, setProgramme] = useState("");
   const [season, setSeason] = useState(getCurrentSeason());
   const [exportError, setExportError] = useState("");
+  const [welfareExport, setWelfareExport] = useState(false);
   const seasons = useMemo(() => {
     const current = getCurrentSeason();
     const startYear = Number(current.split("/")[0]);
@@ -97,7 +98,8 @@ export default function AdministrationPage() {
     setExportError("");
     const params = new URLSearchParams(query);
     params.set("report", report);
-    if (dashboard?.fieldScope) params.set("fieldScope", dashboard.fieldScope === "welfare" ? "general" : dashboard.fieldScope);
+    if (welfareExport && dashboard?.permissions.canViewWelfare) params.set("fieldScope", "welfare");
+    else if (dashboard?.fieldScope) params.set("fieldScope", dashboard.fieldScope);
     const response = await fetch(`/api/admin/exports?${params.toString()}`, { credentials: "include" });
     if (!response.ok) {
       const body = await response.json().catch(() => ({ error: "Export failed" }));
@@ -212,6 +214,7 @@ export default function AdministrationPage() {
           </section>
 
           <section className="grid gap-4 lg:grid-cols-2" data-testid="admin-work-queues">
+            {dashboard.fieldScope !== "finance" && (
             <Card>
               <CardHeader><CardTitle>Registration approvals</CardTitle></CardHeader>
               <CardContent className="space-y-3">
@@ -223,6 +226,8 @@ export default function AdministrationPage() {
                 ))}
               </CardContent>
             </Card>
+            )}
+            {dashboard.fieldScope !== "finance" && (
             <Card>
               <CardHeader><CardTitle>Policy and consent</CardTitle></CardHeader>
               <CardContent className="space-y-3">
@@ -234,6 +239,8 @@ export default function AdministrationPage() {
                 ))}
               </CardContent>
             </Card>
+            )}
+            {dashboard.fieldScope !== "finance" && (
             <Card>
               <CardHeader><CardTitle>Squad-number requests</CardTitle></CardHeader>
               <CardContent className="space-y-3">
@@ -245,6 +252,8 @@ export default function AdministrationPage() {
                 ))}
               </CardContent>
             </Card>
+            )}
+            {dashboard.fieldScope !== "finance" && (
             <Card>
               <CardHeader><CardTitle>Upcoming events</CardTitle></CardHeader>
               <CardContent className="space-y-3">
@@ -256,6 +265,7 @@ export default function AdministrationPage() {
                 ))}
               </CardContent>
             </Card>
+            )}
             {dashboard.permissions.canViewFinance && (
               <Card className="lg:col-span-2">
                 <CardHeader><CardTitle>Fees and balances</CardTitle></CardHeader>
@@ -278,6 +288,16 @@ export default function AdministrationPage() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <p className="text-sm text-muted-foreground">Exports use the filters above and include generation metadata. Medical and welfare fields stay out of general and finance files.</p>
+                {dashboard.permissions.canViewWelfare && (
+                  <label className="flex items-center gap-2 text-sm" data-testid="toggle-welfare-export">
+                    <input
+                      type="checkbox"
+                      checked={welfareExport}
+                      onChange={(event) => setWelfareExport(event.target.checked)}
+                    />
+                    Include welfare and medical fields in membership exports
+                  </label>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" data-testid="export-members" onClick={() => downloadExport("members")}>Export members</Button>
                   <Button variant="outline" data-testid="export-registrations" onClick={() => downloadExport("registrations")}>Export registrations</Button>

@@ -21,6 +21,17 @@ export async function canManageClub(userId: string, clubId: string): Promise<boo
   return isClubStaff(await loadActor(userId), clubId);
 }
 
+export function isClubFinance(user: User | undefined, clubId: string): boolean {
+  if (!user?.roles?.includes("finance")) return false;
+  return user.clubId === clubId || user.activeClubId === clubId
+    || user.clubMemberships?.some((membership) => membership.clubId === clubId) === true;
+}
+
+export async function canViewClubFinance(userId: string, clubId: string): Promise<boolean> {
+  const user = await loadActor(userId);
+  return isClubStaff(user, clubId) || isClubFinance(user, clubId);
+}
+
 export async function canPromoteTeam(userId: string, teamId: string, clubId: string): Promise<boolean> {
   const user = await loadActor(userId);
   return isAssignedCoach(user, teamId) || isClubStaff(user, clubId);

@@ -6,8 +6,22 @@ import TeamPostsWidget from "@/components/dashboard/team-posts-widget";
 import FeesWidget from "@/components/dashboard/fees-widget";
 import RegistrationActionsWidget from "@/components/dashboard/registration-actions-widget";
 import MembershipWidget from "@/components/dashboard/membership-widget";
+import { useEffect } from "react";
+import { useLocation } from "wouter";
+import { useAuth } from "@/hooks/use-auth";
 
 export default function Dashboard() {
+  const { user, hasRole } = useAuth();
+  const [, setLocation] = useLocation();
+  const financeOnly = hasRole("finance") && !hasRole("coach") && !hasRole("parent") && !hasRole("admin") && !hasRole("clubManager");
+
+  useEffect(() => {
+    if (financeOnly) setLocation("/administration");
+  }, [financeOnly, setLocation]);
+
+  if (financeOnly) {
+    return <p className="text-muted-foreground">Opening the administration dashboard…</p>;
+  }
 
   return (
     <div className="space-y-6" data-testid="dashboard">

@@ -3,6 +3,7 @@ import { Link, useRoute } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,9 @@ export default function RegistrationPage() {
   const [, params] = useRoute("/registration/:playerId");
   const playerId = params?.playerId || "";
   const { toast } = useToast();
+  const { hasRole, isClubManager, isAdmin } = useAuth();
+  const isStaff = hasRole("coach") || isClubManager || isAdmin;
+  const [waiverReason, setWaiverReason] = useState("");
   const registrationQuery = useQuery<any>({
     queryKey: ["/api/registrations", playerId],
     enabled: Boolean(playerId),
@@ -108,6 +112,28 @@ export default function RegistrationPage() {
   const readiness = registrationQuery.data?.readiness;
   const policies = policiesQuery.data?.policies ?? [];
   const responses = consentQuery.data?.responses ?? [];
+  const promote = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/registrations/${playerId}/promote`, {});
+      return response.json();
+    },
+    onSuccess: async () => {
+      toast({ title: "Player promoted", description: "This trialist is now a full member." });
+      await queryClient.invalidateQueries({ queryKey: ["/api/registrations", playerId] });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Promotion blocked", description: error.message }),
+  });
+  const waive = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/registrations/${playerId}/waiver`, { reason: waiverReason });
+      return response.json();
+    },
+    onSuccess: async () => {
+      toast({ title: "Waiver recorded", description: "The initial-payment check is now satisfied." });
+      await queryClient.invalidateQueries({ queryKey: ["/api/registrations", playerId] });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not record waiver", description: error.message }),
+  });
 
   const latestResponse = (policyId: string, version: number) =>
     responses.find((entry: any) => entry.policyId === policyId && entry.version === version);
@@ -137,7 +163,30 @@ export default function RegistrationPage() {
           <p>Required policies: {readiness?.checks?.requiredConsent ? "accepted" : "outstanding"}</p>
           <p>Payment schedule: {readiness?.checks?.paymentSchedule ? "set up" : "outstanding"}</p>
           <p>Initial payment or waiver: {readiness?.checks?.initialPaymentOrWaiver ? "satisfied" : "outstanding"}</p>
+          {Array.isArray(readiness?.missing) && readiness.missing.length > 0 && (
+            <p data-testid="registration-missing-checks">Missing: {readiness.missing.join(", ")}</p>
+          )}
           <Button asChild variant="outline" size="sm"><Link href="/fees">Open fees</Link></Button>
+          {isStaff && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
+            <div className="space-y-3 pt-2" data-testid="staff-registration-actions">
+              {(isClubManager || isAdmin) && (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    placeholder="Waiver reason"
+                    value={waiverReason}
+                    onChange={(event) => setWaiverReason(event.target.value)}
+                    data-testid="input-registration-waiver"
+                  />
+                  <Button variant="outline" onClick={() => waive.mutate()} disabled={!waiverReason || waive.isPending}>
+                    Record payment waiver
+                  </Button>
+                </div>
+              )}
+              <Button onClick={() => promote.mutate()} disabled={promote.isPending} data-testid="button-promote-trialist">
+                Promote to full member
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -28,11 +28,25 @@ type Board = {
   min: number;
   max: number;
   availableNumbers: number[];
+  occupiedNumbers: Array<{ number: number; status: string }>;
   canManage: boolean;
   children: Array<{ playerId: string; playerName: string; allocation: Allocation | null }>;
   allocations: Allocation[];
-  history: Array<{ id: string; toNumber: number | null; toStatus: string; createdAt: string }>;
+  teamPlayers: Array<{ id: string; name: string }>;
+  history: Array<{ id: string; playerId: string | null; fromNumber: number | null; toNumber: number | null; fromStatus: string | null; toStatus: string; createdAt: string }>;
 };
+
+function nextSeasonLabel(season: string): string {
+  const startYear = Number(season.slice(0, 4)) + 1;
+  return `${startYear}/${String((startYear + 1) % 100).padStart(2, "0")}`;
+}
+
+function statusLabel(status: string): string {
+  if (status === "requested") return "Pending";
+  if (status === "reserved") return "Reserved";
+  if (status === "approved") return "Taken";
+  return status;
+}
 
 export default function SquadNumbersPage() {
   const { user, hasRole, isClubManager } = useAuth();
@@ -43,7 +57,10 @@ export default function SquadNumbersPage() {
   const [selectedTeamId, setSelectedTeamId] = useState<string>(requestedTeamId);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>("");
   const [reserveNumber, setReserveNumber] = useState("");
-  const [amendNumber, setAmendNumber] = useState("");
+  const [amendNumbers, setAmendNumbers] = useState<Record<string, string>>({});
+  const [assignPlayers, setAssignPlayers] = useState<Record<string, string>>({});
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pendingNumber, setPendingNumber] = useState<number | null>(null);
   const [rangeMin, setRangeMin] = useState("1");
   const [rangeMax, setRangeMax] = useState("99");
 
@@ -72,6 +89,12 @@ export default function SquadNumbersPage() {
     enabled: Boolean(clubId && isClubManager),
   });
 
+  useEffect(() => {
+    if (!rangeQuery.data?.range) return;
+    setRangeMin(String(rangeQuery.data.range.min));
+    setRangeMax(String(rangeQuery.data.range.max));
+  }, [rangeQuery.data?.range]);
+
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ["/api/teams", teamId, "squad-numbers"] });
     await queryClient.invalidateQueries({ queryKey: ["/api/squad-numbers/teams"] });
@@ -86,6 +109,7 @@ export default function SquadNumbersPage() {
     },
     onSuccess: async (allocation) => {
       toast({ title: "Number requested", description: `Squad number ${allocation.number} is waiting for staff approval.` });
+      setPendingNumber(null);
       await invalidate();
     },
     onError: (error: Error) => toast({ variant: "destructive", title: "Could not request number", description: error.message }),
@@ -145,12 +169,32 @@ export default function SquadNumbersPage() {
     [board],
   );
 
+  const occupiedByNumber = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const row of board?.occupiedNumbers ?? []) map.set(row.number, row.status);
+    return map;
+  }, [board]);
+
+  const pickerNumbers = useMemo(() => {
+    if (!board) return [];
+    const query = pickerQuery.trim();
+    const numbers = [];
+    for (let number = board.min; number <= board.max; number += 1) {
+      if (query && !String(number).includes(query)) continue;
+      numbers.push(number);
+    }
+    return numbers;
+  }, [board, pickerQuery]);
+
+  const allocatedPlayerIds = new Set((board?.allocations ?? []).filter((row) => row.playerId && ["requested", "reserved", "approved"].includes(row.status)).map((row) => row.playerId));
+  const carrySeason = nextSeasonLabel(board?.season || season);
+
   return (
     <div className="space-y-6" data-testid="squad-numbers-page">
       <div>
         <h1 className="text-2xl font-bold" data-testid="heading-squad-numbers">Squad numbers</h1>
         <p className="text-sm text-muted-foreground">
-          Numbers are unique for each team and season. The default range is {board?.min ?? 1}–{board?.max ?? 99}.
+          Season {board?.season || season}. Numbers are unique for each team and season. The club range is {board?.min ?? 1}–{board?.max ?? 99}.
         </p>
       </div>
 
@@ -187,7 +231,10 @@ export default function SquadNumbersPage() {
                   <select
                     className="h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm"
                     value={playerId}
-                    onChange={(event) => setSelectedPlayerId(event.target.value)}
+                    onChange={(event) => {
+                      setSelectedPlayerId(event.target.value);
+                      setPendingNumber(null);
+                    }}
                     data-testid="select-squad-child"
                   >
                     {children.map((child) => (
@@ -200,22 +247,46 @@ export default function SquadNumbersPage() {
                     ? `number ${selectedChild.allocation.number} (${selectedChild.allocation.status})`
                     : "no number requested yet"}
                 </p>
-                <div>
-                  <p className="mb-2 text-sm font-medium">Available numbers</p>
-                  <div className="flex flex-wrap gap-2" data-testid="list-available-squad-numbers">
-                    {board.availableNumbers.map((number) => (
-                      <Button
+                <div className="space-y-2">
+                  <Label htmlFor="squad-number-search">Search numbers</Label>
+                  <Input
+                    id="squad-number-search"
+                    value={pickerQuery}
+                    onChange={(event) => setPickerQuery(event.target.value)}
+                    placeholder={`Search ${board.min}–${board.max}`}
+                    data-testid="input-search-squad-numbers"
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto rounded-md border" data-testid="list-available-squad-numbers">
+                  {pickerNumbers.map((number) => {
+                    const occupied = occupiedByNumber.get(number);
+                    const available = !occupied;
+                    return (
+                      <button
                         key={number}
-                        size="sm"
-                        variant="outline"
-                        disabled={!playerId || Boolean(selectedChild?.allocation) || requestMutation.isPending}
-                        onClick={() => requestMutation.mutate(number)}
+                        type="button"
+                        className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${pendingNumber === number ? "bg-primary/10" : "hover:bg-muted/50"}`}
+                        disabled={!available || !playerId || Boolean(selectedChild?.allocation) || requestMutation.isPending}
+                        onClick={() => setPendingNumber(number)}
                         data-testid={`button-request-squad-number-${number}`}
                       >
-                        {number}
-                      </Button>
-                    ))}
-                  </div>
+                        <span className="font-medium">#{number}</span>
+                        <Badge variant={available ? "secondary" : "outline"}>{available ? "Available" : statusLabel(occupied)}</Badge>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm text-muted-foreground">
+                    {pendingNumber ? `Selected number ${pendingNumber}. Confirm to send the request.` : "Choose an available number, then confirm."}
+                  </p>
+                  <Button
+                    onClick={() => pendingNumber && requestMutation.mutate(pendingNumber)}
+                    disabled={!pendingNumber || Boolean(selectedChild?.allocation) || requestMutation.isPending}
+                    data-testid="button-confirm-squad-number"
+                  >
+                    Confirm request
+                  </Button>
                 </div>
               </CardContent>
             </Card>
@@ -276,6 +347,29 @@ export default function SquadNumbersPage() {
                         <Badge variant="secondary">{row.status}</Badge>
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        {row.status === "reserved" && !row.playerId && (
+                          <>
+                            <select
+                              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                              value={assignPlayers[row.id] || ""}
+                              onChange={(event) => setAssignPlayers((current) => ({ ...current, [row.id]: event.target.value }))}
+                              data-testid={`select-assign-squad-number-${row.number}`}
+                            >
+                              <option value="">Attach a child</option>
+                              {(board.teamPlayers ?? []).filter((player) => !allocatedPlayerIds.has(player.id)).map((player) => (
+                                <option key={player.id} value={player.id}>{player.name}</option>
+                              ))}
+                            </select>
+                            <Button
+                              size="sm"
+                              disabled={!assignPlayers[row.id]}
+                              onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/assign`, body: { playerId: assignPlayers[row.id] } })}
+                              data-testid={`button-assign-squad-number-${row.number}`}
+                            >
+                              Attach
+                            </Button>
+                          </>
+                        )}
                         {row.status === "reserved" && row.playerId && (
                           <Button size="sm" onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/approve` })}>
                             Approve
@@ -284,14 +378,14 @@ export default function SquadNumbersPage() {
                         <Input
                           className="w-20"
                           placeholder="New #"
-                          value={amendNumber}
-                          onChange={(event) => setAmendNumber(event.target.value)}
+                          value={amendNumbers[row.id] ?? ""}
+                          onChange={(event) => setAmendNumbers((current) => ({ ...current, [row.id]: event.target.value }))}
                           data-testid={`input-amend-squad-number-${row.number}`}
                         />
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/amend`, body: { number: Number(amendNumber) } })}
+                          onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/amend`, body: { number: Number(amendNumbers[row.id]) } })}
                           data-testid={`button-amend-squad-number-${row.number}`}
                         >
                           Amend
@@ -309,12 +403,24 @@ export default function SquadNumbersPage() {
                             size="sm"
                             variant="outline"
                             onClick={() => actionMutation.mutate({ path: `/api/squad-numbers/${row.id}/carry-over` })}
+                            data-testid={`button-carry-over-squad-number-${row.number}`}
                           >
-                            Carry over
+                            Carry over to {carrySeason}
                           </Button>
                         )}
                       </div>
                     </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2" data-testid="squad-number-history">
+                  <p className="text-sm font-medium">Allocation history</p>
+                  {(board.history ?? []).length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No allocation history for this season yet.</p>
+                  ) : (board.history ?? []).slice(0, 20).map((entry) => (
+                    <p key={entry.id} className="text-sm text-muted-foreground">
+                      {new Date(entry.createdAt).toLocaleString("en-GB")} · {entry.fromNumber ?? "—"} ({entry.fromStatus || "new"}) → {entry.toNumber ?? "—"} ({entry.toStatus})
+                    </p>
                   ))}
                 </div>
               </CardContent>

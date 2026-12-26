@@ -150,7 +150,7 @@ async function resolveScope(
   const season = filters.season || getCurrentSeason();
   if (!isSeasonLabel(season)) throw new AdminDashboardError("Season must use the format 2026/27", 400);
 
-  const canViewFinance = clubStaff || financeOnly || (!financeOnly && coachInClub && permittedTeams.length > 0);
+  const canViewFinance = clubStaff || financeOnly;
   const canViewWelfare = clubStaff;
   if (requestedScope === "welfare" && !canViewWelfare) {
     throw new AdminDashboardError("You cannot view welfare or medical records", 403);
@@ -206,7 +206,6 @@ async function loadScopedRecords(scope: ResolvedScope) {
     if (!inClub) return false;
     if (scope.teamId && event.teamId && event.teamId !== scope.teamId) return false;
     if (scope.programme && event.teamId && !teamIdSet.has(event.teamId)) return false;
-    if (scope.programme && !event.teamId) return false;
     return event.startTime >= start && event.startTime < end;
   });
   const clubFees = (await db.select().from(fees).where(eq(fees.clubId, scope.clubId))) as Fee[];
@@ -283,7 +282,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
         teamId: row.teamId,
         teamName: teamName(scope, row.teamId),
         registrationStatus: row.registrationStatus,
-        href: "/team",
+        href: `/registration/${row.playerId}`,
       };
     });
 
@@ -295,7 +294,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       teamId: player.teamId,
       teamName: teamName(scope, player.teamId),
       outstandingCount: records.outstandingByPlayer.get(player.id) || 0,
-      href: "/policies",
+      href: `/policies?playerId=${encodeURIComponent(player.id)}&clubId=${encodeURIComponent(scope.clubId)}`,
     }));
 
   const squadQueue = pendingSquad.map((row) => ({
@@ -319,9 +318,10 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       teamName: teamName(scope, event.teamId),
       startTime: event.startTime.toISOString(),
       location: event.location,
-      href: "/events",
+      href: `/events?eventId=${encodeURIComponent(event.id)}`,
     }));
 
+  const financeOnlyQueues = isFinanceOnly(scope.actor, scope.clubId);
   const feeQueue = scope.canViewFinance
     ? records.assignments
       .filter((row) => row.amountDue - row.amountPaid > 0)
@@ -333,7 +333,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
         teamName: teamName(scope, row.teamId),
         outstandingPence: row.amountDue - row.amountPaid,
         status: row.status,
-        href: "/fees",
+        href: `/fees?assignmentId=${encodeURIComponent(row.id)}&playerId=${encodeURIComponent(row.playerId)}`,
       }))
     : [];
 
@@ -372,10 +372,10 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       feeOutstandingPence: feeAmountDuePence - feeAmountPaidPence,
     },
     queues: {
-      registrations: registrationQueue,
-      policies: policyQueue,
-      squadNumbers: squadQueue,
-      events: eventQueue,
+      registrations: financeOnlyQueues ? [] : registrationQueue,
+      policies: financeOnlyQueues ? [] : policyQueue,
+      squadNumbers: financeOnlyQueues ? [] : squadQueue,
+      events: financeOnlyQueues ? [] : eventQueue,
       fees: feeQueue,
     },
     generatedAt: new Date().toISOString(),

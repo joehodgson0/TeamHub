@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import {
   squadNumberAmendSchema,
+  squadNumberAssignSchema,
   squadNumberCarryOverSchema,
   squadNumberRangeSchema,
   squadNumberRequestSchema,
@@ -10,6 +11,7 @@ import {
   SquadNumberError,
   amendSquadNumber,
   approveSquadNumberRequest,
+  assignReservedSquadNumber,
   carryOverSquadNumber,
   getSquadNumberBoard,
   getSquadNumberRange,
@@ -94,6 +96,25 @@ export function registerSquadNumberRoutes(app: Express) {
         notes: parsed.data.notes,
       });
       res.status(201).json({ success: true, allocation });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post("/api/squad-numbers/:allocationId/assign", async (req: any, res) => {
+    const userId = actorId(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = squadNumberAssignSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Choose a child to attach" });
+    }
+    try {
+      const allocation = await assignReservedSquadNumber({
+        actorUserId: userId,
+        allocationId: req.params.allocationId,
+        playerId: parsed.data.playerId,
+      });
+      res.json({ success: true, allocation });
     } catch (error) {
       sendError(res, error);
     }

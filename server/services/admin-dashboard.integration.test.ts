@@ -53,6 +53,7 @@ type Fixture = {
   futsalA: string;
   memberB: string;
   feeAssignmentA: string;
+  clubWideEventId: string;
   season: string;
   previousSeason: string;
 };
@@ -189,9 +190,11 @@ async function seed(): Promise<Fixture> {
 
   const start = new Date(Date.now() + 36 * 60 * 60 * 1000);
   const end = new Date(start.getTime() + 60 * 60 * 1000);
+  const clubWideEventId = `event_${randomUUID()}`;
   await db.insert(events).values([
     { id: `event_${randomUUID()}`, type: "training", location: "Pitch 1", startTime: start, endTime: end, teamId: ids.teamA1, clubId: ids.clubA },
     { id: `event_${randomUUID()}`, type: "training", location: "Hall 2", startTime: start, endTime: end, teamId: ids.teamA2, clubId: ids.clubA },
+    { id: clubWideEventId, type: "social", name: "Club presentation", location: "Clubhouse", startTime: start, endTime: end, teamId: null, clubId: ids.clubA },
     { id: `event_${randomUUID()}`, type: "match", location: "Pitch 9", startTime: start, endTime: end, teamId: ids.teamB, clubId: ids.clubB, opponent: "Rovers" },
   ]);
 
@@ -278,6 +281,7 @@ async function seed(): Promise<Fixture> {
     futsalA: futsal.player.id,
     memberB: otherClub.player.id,
     feeAssignmentA: assignmentId,
+    clubWideEventId,
     season,
     previousSeason,
   };
@@ -467,6 +471,62 @@ test("finance-only access and general non-medical exports do not reveal medical 
     }),
     (error: any) => error?.statusCode === 403,
   );
+});
+
+test("work-queue links carry the exact registration, policy, fee, and event records", async () => {
+  const dashboard = await getAdminDashboard({ actorUserId: fixture.managerA, clubId: fixture.clubA });
+  const registration = dashboard.queues.registrations.find((row) => row.playerId === fixture.trialistA);
+  assert.ok(registration);
+  assert.equal(registration.href, `/registration/${fixture.trialistA}`);
+
+  const policy = dashboard.queues.policies.find((row) => row.playerId === fixture.trialistA);
+  assert.ok(policy);
+  assert.equal(policy.href, `/policies?playerId=${encodeURIComponent(fixture.trialistA)}&clubId=${encodeURIComponent(fixture.clubA)}`);
+
+  const fee = dashboard.queues.fees.find((row) => row.assignmentId === fixture.feeAssignmentA);
+  assert.ok(fee);
+  assert.equal(
+    fee.href,
+    `/fees?assignmentId=${encodeURIComponent(fixture.feeAssignmentA)}&playerId=${encodeURIComponent(fixture.memberA)}`,
+  );
+
+  const event = dashboard.queues.events.find((row) => row.eventId === fixture.clubWideEventId);
+  assert.ok(event);
+  assert.equal(event.href, `/events?eventId=${encodeURIComponent(fixture.clubWideEventId)}`);
+});
+
+test("a programme filter keeps club-wide events in the upcoming queue", async () => {
+  const dashboard = await getAdminDashboard({
+    actorUserId: fixture.managerA,
+    clubId: fixture.clubA,
+    programme: "futsal",
+  });
+  assert.equal(dashboard.queues.events.some((row) => row.eventId === fixture.clubWideEventId), true);
+  assert.equal(dashboard.totals.upcomingEvents, dashboard.queues.events.length);
+});
+
+test("a coach cannot view club fee totals or export fee records", async () => {
+  const dashboard = await getAdminDashboard({ actorUserId: fixture.coachA, clubId: fixture.clubA });
+  assert.equal(dashboard.permissions.canViewFinance, false);
+  assert.equal(dashboard.totals.feeOutstandingPence, 0);
+  assert.equal(dashboard.queues.fees.length, 0);
+  await assert.rejects(
+    () => exportAdminReport({
+      actorUserId: fixture.coachA,
+      clubId: fixture.clubA,
+      reportType: "fees",
+    }),
+    (error: any) => error?.statusCode === 403,
+  );
+});
+
+test("finance staff see fee queues and not registration or policy work they cannot action", async () => {
+  const dashboard = await getAdminDashboard({ actorUserId: fixture.financeA, clubId: fixture.clubA });
+  assert.equal(dashboard.permissions.canViewFinance, true);
+  assert.equal(dashboard.queues.fees.some((row) => row.assignmentId === fixture.feeAssignmentA), true);
+  assert.equal(dashboard.queues.registrations.length, 0);
+  assert.equal(dashboard.queues.policies.length, 0);
+  assert.equal(dashboard.queues.squadNumbers.length, 0);
 });
 
 test("corrected source records appear in subsequent dashboard summaries and exported reports", async () => {
