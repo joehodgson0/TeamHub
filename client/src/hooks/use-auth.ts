@@ -94,7 +94,7 @@ export function useAuth() {
     switchActiveClub,
     logout,
     // Helper method to check if user has a specific role
-    hasRole: (role: "coach" | "parent" | "admin" | "clubManager") => user?.roles?.includes(role) || false,
+    hasRole: (role: "coach" | "parent" | "admin" | "clubManager" | "finance") => user?.roles?.includes(role) || false,
     isAdmin: user?.roles?.includes("admin") || false,
     isClubManager: user?.roles?.includes("clubManager") || false,
   };

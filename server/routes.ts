@@ -37,6 +37,7 @@ import { getWebsiteOriginFromRequest } from "./websiteOrigins";
 import { registerRegistrationRoutes } from "./registrationRoutes";
 import { registerSquadNumberRoutes } from "./squadNumberRoutes";
 import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
+import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
 import { startPlayerRegistration } from "./services/registrationService";
 import { RegistrationError } from "./services/registrationErrors";
 import { filterEventsForUser, filterMatchResultsForUser, getVisibleEventForUser, listVisibleEventsForUser } from "./services/eventVisibilityService";
@@ -98,6 +99,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerRegistrationRoutes(app);
   registerSquadNumberRoutes(app);
   registerMembershipPackageRoutes(app);
+  registerAdminDashboardRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
