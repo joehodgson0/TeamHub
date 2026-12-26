@@ -93,7 +93,7 @@ export default function UpcomingFixturesWidget() {
     // Remove duplicates and filter events
     allowedTeamIds = [...new Set(allowedTeamIds)];
     if (allowedTeamIds.length > 0) {
-      events = events.filter(event => allowedTeamIds.includes(event.teamId));
+      events = events.filter(event => !event.teamId || allowedTeamIds.includes(event.teamId));
     }
 
     return events.slice(0, 2); // Show only next 2 fixtures

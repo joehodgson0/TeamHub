@@ -48,6 +48,7 @@ export interface IStorage {
   getEvent(id: string): Promise<Event | undefined>;
   getEvents(): Promise<Event[]>;
   getEventsByTeamId(teamId: string): Promise<Event[]>;
+  getEventsByClubId(clubId: string): Promise<Event[]>;
   getUpcomingEvents(teamId?: string): Promise<Event[]>;
   createEvent(insertEvent: InsertEvent): Promise<Event>;
   createEvents(insertEvents: InsertEvent[]): Promise<Event[]>;
@@ -512,6 +513,8 @@ export class DatabaseStorage implements IStorage {
       opponent: event.opponent || undefined,
       additionalInfo: event.additionalInfo || undefined,
       homeAway: event.homeAway || undefined,
+      teamId: event.teamId || null,
+      clubId: event.clubId || null,
       result: event.result || undefined
     };
   }
@@ -529,6 +532,15 @@ export class DatabaseStorage implements IStorage {
   async getEventsByTeamId(teamId: string): Promise<Event[]> {
     const events_data = await db.select().from(events).where(eq(events.teamId, teamId));
     return events_data.map(event => this.normalizeEvent(event));
+  }
+
+  async getEventsByClubId(clubId: string): Promise<Event[]> {
+    const clubTeams = await this.getTeamsByClubId(clubId);
+    const teamIds = clubTeams.map((team) => team.id);
+    const events_data = await db.select().from(events);
+    return events_data
+      .filter((event) => event.clubId === clubId || (event.teamId != null && teamIds.includes(event.teamId)))
+      .map((event) => this.normalizeEvent(event));
   }
 
   async getUpcomingEvents(teamId?: string): Promise<Event[]> {

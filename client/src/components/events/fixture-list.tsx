@@ -17,6 +17,7 @@ import { getEventParticipationPhase } from "@shared/event-participation";
 import { getEventMeetTime } from "@shared/event-duration";
 import { getUnplayedMatchOutcomeLabel, isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { LocationMapLinks } from "@/components/events/location-map-links";
+import { eventMatchesTeamFilter, isClubWideEvent } from "@shared/club-event";
 
 type EventRosterPlayer = { id: string; name: string };
 
@@ -298,7 +299,7 @@ export default function FixtureList() {
     // Remove duplicates and filter events
     allowedTeamIds = [...new Set(allowedTeamIds)];
     if (allowedTeamIds.length > 0) {
-      events = events.filter(event => allowedTeamIds.includes(event.teamId));
+      events = events.filter(event => eventMatchesTeamFilter(event, allowedTeamIds));
     }
 
     // Show all event types (match, tournament, training, social)
@@ -439,9 +440,9 @@ export default function FixtureList() {
                           <Badge className={getFixtureTypeColor(fixture.type, fixture.friendly)} data-testid={`fixture-type-${fixture.id}`}>
                             {getFixtureDisplayType(fixture)}
                           </Badge>
-                          {fixture.teamId && (
+                          {(fixture.teamId || isClubWideEvent(fixture)) && (
                             <span className="text-sm text-primary font-medium" data-testid={`fixture-team-${fixture.id}`}>
-                              {getTeamName(fixture.teamId)}
+                              {isClubWideEvent(fixture) ? "Club-wide" : getTeamName(fixture.teamId)}
                             </span>
                           )}
                         </div>
@@ -456,7 +457,7 @@ export default function FixtureList() {
                           >
                             {getUnplayedMatchOutcomeLabel(
                               unplayedOutcome,
-                              getTeamName(fixture.teamId),
+                              fixture.teamId ? getTeamName(fixture.teamId) : "Club-wide",
                               fixture.opponent || "Opponent",
                             )}
                           </Badge>
@@ -541,6 +542,7 @@ export default function FixtureList() {
                       </div>
                     )}
 
+                    {fixture.teamId && (
                     <div className="pt-3 border-t border-border">
                       {unplayedOutcome ? (
                         <p className="text-sm text-muted-foreground" data-testid={`fixture-no-score-${fixture.id}`}>
@@ -611,6 +613,7 @@ export default function FixtureList() {
                         </>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               })
