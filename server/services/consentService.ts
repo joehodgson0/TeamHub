@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import {
@@ -61,7 +61,10 @@ export async function listClubPolicies(clubId: string, actorUserId: string) {
   }
 
   const policies: ClubPolicy[] = await db.select().from(clubPolicies).where(eq(clubPolicies.clubId, clubId)).orderBy(clubPolicies.title);
-  const versions: ClubPolicyVersion[] = await db.select().from(clubPolicyVersions);
+  const policyIds = policies.map((policy) => policy.id);
+  const versions: ClubPolicyVersion[] = policyIds.length
+    ? await db.select().from(clubPolicyVersions).where(inArray(clubPolicyVersions.policyId, policyIds))
+    : [];
   return policies.map((policy) => ({
     ...policy,
     versions: versions

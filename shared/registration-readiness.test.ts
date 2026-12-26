@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   evaluateRegistrationReadiness,
   isRegistrationFormComplete,
+  registrationMissingLabel,
   type RegistrationReadinessInput,
 } from "./registration-readiness.ts";
 
@@ -90,6 +91,13 @@ test("a payment schedule alone is not enough and a waiver does not waive forms o
     hasPaymentWaiver: true,
   }));
   assert.equal(waivedAndOtherwiseReady.ready, true);
+});
+
+test("missing readiness keys have staff-facing labels", () => {
+  assert.equal(registrationMissingLabel("forms"), "Complete player, emergency and medical forms");
+  assert.equal(registrationMissingLabel("required_consent"), "Accept required club policies");
+  assert.equal(registrationMissingLabel("payment_schedule"), "Choose a membership package or fee schedule");
+  assert.equal(registrationMissingLabel("initial_payment"), "Pay the initial fee or ask the club for a waiver");
 });
 
 test("declining an optional policy does not appear in required readiness checks", () => {

@@ -27,6 +27,21 @@ export default function Dependents() {
 
   const players = playersData?.players || [];
 
+  const registrationsQuery = useQuery<{ success: boolean; registrations: Array<{ playerId: string; ready: boolean; membershipStatus: string; trialExpiresAt?: string | null }> }>({
+    queryKey: ["/api/registrations/mine"],
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const outstandingConsentQuery = useQuery<{ success: boolean; outstanding: Array<{ playerId: string; required: boolean }> }>({
+    queryKey: ["/api/consent/outstanding"],
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const registrationByPlayer = new Map((registrationsQuery.data?.registrations ?? []).map((row) => [row.playerId, row]));
+  const outstandingByPlayer = new Set(
+    (outstandingConsentQuery.data?.outstanding ?? [])
+      .filter((item) => item.required)
+      .map((item) => item.playerId),
+  );
+
   // Fetch teams data for player teams
   const { data: teamsData } = useQuery<{ success: boolean; teams: Team[] }>({
     queryKey: ['/api/teams/club', user?.clubId],
@@ -128,11 +143,19 @@ export default function Dependents() {
                           <span>•</span>
                           <span data-testid={`player-age-${player.id}`}>Age {age}</span>
                         </div>
-                        {/* Profile completion indicator */}
-                        {!player.consentPhotograph && (
-                          <Badge variant="outline" className="mt-1 text-xs text-amber-600 border-amber-300">
-                            Details incomplete
-                          </Badge>
+                        {(() => {
+                          const registration = registrationByPlayer.get(player.id);
+                          const incomplete = outstandingByPlayer.has(player.id) || (registration ? !registration.ready : false);
+                          return incomplete ? (
+                            <Badge variant="outline" className="mt-1 text-xs text-amber-600 border-amber-300">
+                              Details incomplete
+                            </Badge>
+                          ) : null;
+                        })()}
+                        {registrationByPlayer.get(player.id)?.trialExpiresAt && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Trial expires on {new Date(registrationByPlayer.get(player.id)!.trialExpiresAt as string).toLocaleDateString("en-GB")}
+                          </p>
                         )}
                         <div className="mt-2">
                           <Link href={`/registration/${player.id}`} className="text-sm text-primary underline-offset-4 hover:underline">
