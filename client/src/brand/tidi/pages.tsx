@@ -43,7 +43,30 @@ function NavDropdown({
 }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const openedByHover = useRef(false);
   const active = items.some((item) => item.href === location);
+
+  function cancelClose() {
+    if (closeTimer.current != null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }
+
+  function openMenu() {
+    cancelClose();
+    openedByHover.current = true;
+    setOpen(true);
+  }
+
+  function scheduleClose() {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => {
+      openedByHover.current = false;
+      setOpen(false);
+    }, 180);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -61,19 +84,29 @@ function NavDropdown({
     };
   }, [open]);
 
+  useEffect(() => () => cancelClose(), []);
+
   return (
     <div
       ref={menuRef}
       className={`tidi-nav-menu ${open ? "is-open" : ""}`}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={openMenu}
+      onMouseLeave={scheduleClose}
     >
       <button
         type="button"
         className={`tidi-nav-menu-button ${active ? "is-active" : ""}`}
         aria-expanded={open}
         aria-haspopup="true"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          cancelClose();
+          if (openedByHover.current && open) {
+            openedByHover.current = false;
+            setOpen(true);
+            return;
+          }
+          setOpen((value) => !value);
+        }}
       >
         {label}
       </button>

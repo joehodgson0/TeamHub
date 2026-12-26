@@ -134,18 +134,23 @@ html[data-brand="tidi"] h4 {
 
 .tidi-nav-menu {
   position: relative;
+  padding-bottom: 0.55rem;
+  margin-bottom: -0.55rem;
 }
 
 .tidi-nav-menu-button {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   background: transparent;
   padding: 0;
   cursor: pointer;
+  line-height: 1;
 }
 
 .tidi-nav-menu-panel {
   position: absolute;
-  top: calc(100% + 0.55rem);
+  top: 100%;
   left: 0;
   z-index: 50;
   display: grid;
@@ -436,6 +441,11 @@ html[data-brand="tidi"] h4 {
   .tidi-nav-menu,
   .tidi-nav-menu-panel {
     width: 100%;
+  }
+
+  .tidi-nav-menu {
+    padding-bottom: 0;
+    margin-bottom: 0;
   }
 
   .tidi-nav-menu-panel {
