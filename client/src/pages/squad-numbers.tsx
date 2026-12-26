@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -37,7 +38,9 @@ export default function SquadNumbersPage() {
   const { user, hasRole, isClubManager } = useAuth();
   const { toast } = useToast();
   const season = getCurrentSeason();
-  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const search = useSearch();
+  const requestedTeamId = new URLSearchParams(search).get("teamId") || "";
+  const [selectedTeamId, setSelectedTeamId] = useState<string>(requestedTeamId);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>("");
   const [reserveNumber, setReserveNumber] = useState("");
   const [amendNumber, setAmendNumber] = useState("");
@@ -49,6 +52,10 @@ export default function SquadNumbersPage() {
   });
   const teams = teamsQuery.data?.teams ?? [];
   const teamId = selectedTeamId || teams[0]?.id || "";
+
+  useEffect(() => {
+    if (requestedTeamId) setSelectedTeamId(requestedTeamId);
+  }, [requestedTeamId]);
 
   const boardQuery = useQuery<{ success: boolean; board: Board }>({
     queryKey: ["/api/teams", teamId, "squad-numbers"],
