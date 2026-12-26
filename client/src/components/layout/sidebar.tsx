@@ -16,6 +16,7 @@ import {
   FileText,
   Users,
   Hash,
+  BadgePoundSterling,
 } from "lucide-react";
 
 const navigationItems = [
@@ -24,6 +25,7 @@ const navigationItems = [
   { path: "/team", label: "Team", icon: Users, roles: ["coach", "parent"] },
   { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent", "clubManager"] },
   { path: "/squad-numbers", label: "Squad numbers", icon: Hash, roles: ["coach", "parent", "clubManager"] },
+  { path: "/memberships", label: "Memberships", icon: BadgePoundSterling, roles: ["parent", "admin", "clubManager"] },
   { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin", "clubManager"] },
   { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck, roles: ["coach", "parent", "admin", "clubManager"] },

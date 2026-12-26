@@ -1182,6 +1182,227 @@ export const squadNumberRangeSchema = z.object({
   path: ["max"],
 });
 
+export const membershipBenefitSchema = z.object({
+  key: z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/, "Benefit keys must use lowercase letters, numbers, or underscores"),
+  label: z.string().trim().min(1).max(120),
+});
+export type MembershipBenefitRecord = z.infer<typeof membershipBenefitSchema>;
+
+export const membershipBillingFrequencyEnum = z.enum(["monthly", "termly", "annual", "one_off"]);
+export type MembershipBillingFrequency = z.infer<typeof membershipBillingFrequencyEnum>;
+export const membershipPackageStatusEnum = z.enum(["draft", "published", "archived"]);
+export type MembershipPackageStatus = z.infer<typeof membershipPackageStatusEnum>;
+export const membershipSubscriptionStatusEnum = z.enum(["active", "paused", "cancel_pending", "cancelled"]);
+export type MembershipSubscriptionStatus = z.infer<typeof membershipSubscriptionStatusEnum>;
+
+export const membershipPackages = pgTable(
+  "membership_packages",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    programme: varchar("programme"),
+    status: varchar("status").$type<MembershipPackageStatus>().notNull().default("draft"),
+    currentVersion: integer("current_version").notNull().default(1),
+    createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_membership_packages_club").on(table.clubId),
+    index("IDX_membership_packages_club_status").on(table.clubId, table.status),
+    check("membership_packages_status_check", sql`${table.status} in ('draft', 'published', 'archived')`),
+    check("membership_packages_version_check", sql`${table.currentVersion} > 0`),
+  ],
+);
+
+export const membershipPackageVersions = pgTable(
+  "membership_package_versions",
+  {
+    id: varchar("id").primaryKey(),
+    packageId: varchar("package_id").notNull().references(() => membershipPackages.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    title: varchar("title").notNull(),
+    description: text("description"),
+    benefits: jsonb("benefits").$type<MembershipBenefitRecord[]>().notNull().default(sql`'[]'::jsonb`),
+    billingFrequency: varchar("billing_frequency").$type<MembershipBillingFrequency>().notNull(),
+    recurringPricePence: integer("recurring_price_pence").notNull(),
+    initialFeePence: integer("initial_fee_pence").notNull().default(0),
+    noticePeriodDays: integer("notice_period_days").notNull().default(30),
+    allowPause: boolean("allow_pause").notNull().default(true),
+    allowCancel: boolean("allow_cancel").notNull().default(true),
+    allowChange: boolean("allow_change").notNull().default(true),
+    createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_membership_package_versions_package_version").on(table.packageId, table.version),
+    check("membership_package_versions_frequency_check", sql`${table.billingFrequency} in ('monthly', 'termly', 'annual', 'one_off')`),
+    check("membership_package_versions_price_check", sql`${table.recurringPricePence} > 0`),
+    check("membership_package_versions_initial_fee_check", sql`${table.initialFeePence} >= 0`),
+    check("membership_package_versions_notice_check", sql`${table.noticePeriodDays} >= 0`),
+  ],
+);
+
+export const membershipBoltOns = pgTable(
+  "membership_bolt_ons",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    packageId: varchar("package_id").references(() => membershipPackages.id, { onDelete: "set null" }),
+    status: varchar("status").$type<MembershipPackageStatus>().notNull().default("draft"),
+    currentVersion: integer("current_version").notNull().default(1),
+    createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_membership_bolt_ons_club").on(table.clubId),
+    index("IDX_membership_bolt_ons_package").on(table.packageId),
+    check("membership_bolt_ons_status_check", sql`${table.status} in ('draft', 'published', 'archived')`),
+  ],
+);
+
+export const membershipBoltOnVersions = pgTable(
+  "membership_bolt_on_versions",
+  {
+    id: varchar("id").primaryKey(),
+    boltOnId: varchar("bolt_on_id").notNull().references(() => membershipBoltOns.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    title: varchar("title").notNull(),
+    description: text("description"),
+    entitlementKeys: jsonb("entitlement_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    benefits: jsonb("benefits").$type<MembershipBenefitRecord[]>().notNull().default(sql`'[]'::jsonb`),
+    billingFrequency: varchar("billing_frequency").$type<MembershipBillingFrequency>().notNull(),
+    pricePence: integer("price_pence").notNull(),
+    createdBy: varchar("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_membership_bolt_on_versions_bolt_on_version").on(table.boltOnId, table.version),
+    check("membership_bolt_on_versions_frequency_check", sql`${table.billingFrequency} in ('monthly', 'termly', 'annual', 'one_off')`),
+    check("membership_bolt_on_versions_price_check", sql`${table.pricePence} > 0`),
+  ],
+);
+
+export const membershipSubscriptions = pgTable(
+  "membership_subscriptions",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    parentUserId: varchar("parent_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    packageId: varchar("package_id").notNull().references(() => membershipPackages.id, { onDelete: "restrict" }),
+    packageVersionId: varchar("package_version_id").notNull().references(() => membershipPackageVersions.id, { onDelete: "restrict" }),
+    packageVersion: integer("package_version").notNull(),
+    purchasedTitle: varchar("purchased_title").notNull(),
+    purchasedDescription: text("purchased_description"),
+    purchasedProgramme: varchar("purchased_programme"),
+    purchasedBenefits: jsonb("purchased_benefits").$type<MembershipBenefitRecord[]>().notNull().default(sql`'[]'::jsonb`),
+    purchasedBillingFrequency: varchar("purchased_billing_frequency").$type<MembershipBillingFrequency>().notNull(),
+    purchasedRecurringPricePence: integer("purchased_recurring_price_pence").notNull(),
+    purchasedInitialFeePence: integer("purchased_initial_fee_pence").notNull().default(0),
+    purchasedNoticePeriodDays: integer("purchased_notice_period_days").notNull().default(30),
+    purchasedAllowPause: boolean("purchased_allow_pause").notNull().default(true),
+    purchasedAllowCancel: boolean("purchased_allow_cancel").notNull().default(true),
+    purchasedAllowChange: boolean("purchased_allow_change").notNull().default(true),
+    status: varchar("status").$type<MembershipSubscriptionStatus>().notNull().default("active"),
+    startedAt: timestamp("started_at").notNull().defaultNow(),
+    pausedAt: timestamp("paused_at"),
+    cancelRequestedAt: timestamp("cancel_requested_at"),
+    cancelEffectiveAt: timestamp("cancel_effective_at"),
+    endedAt: timestamp("ended_at"),
+    replacedBySubscriptionId: varchar("replaced_by_subscription_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_membership_subscriptions_player").on(table.playerId),
+    index("IDX_membership_subscriptions_club").on(table.clubId),
+    index("IDX_membership_subscriptions_parent").on(table.parentUserId),
+    uniqueIndex("IDX_membership_subscriptions_current_player")
+      .on(table.playerId)
+      .where(sql`${table.status} in ('active', 'paused', 'cancel_pending')`),
+    check("membership_subscriptions_status_check", sql`${table.status} in ('active', 'paused', 'cancel_pending', 'cancelled')`),
+    check("membership_subscriptions_price_check", sql`${table.purchasedRecurringPricePence} > 0`),
+  ],
+);
+
+export const membershipSubscriptionBoltOns = pgTable(
+  "membership_subscription_bolt_ons",
+  {
+    id: varchar("id").primaryKey(),
+    subscriptionId: varchar("subscription_id").notNull().references(() => membershipSubscriptions.id, { onDelete: "cascade" }),
+    boltOnId: varchar("bolt_on_id").notNull().references(() => membershipBoltOns.id, { onDelete: "restrict" }),
+    boltOnVersionId: varchar("bolt_on_version_id").notNull().references(() => membershipBoltOnVersions.id, { onDelete: "restrict" }),
+    purchasedTitle: varchar("purchased_title").notNull(),
+    purchasedEntitlementKeys: jsonb("purchased_entitlement_keys").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    purchasedBenefits: jsonb("purchased_benefits").$type<MembershipBenefitRecord[]>().notNull().default(sql`'[]'::jsonb`),
+    purchasedPricePence: integer("purchased_price_pence").notNull(),
+    purchasedBillingFrequency: varchar("purchased_billing_frequency").$type<MembershipBillingFrequency>().notNull(),
+    status: varchar("status").$type<"active" | "cancelled">().notNull().default("active"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_membership_subscription_bolt_ons_subscription").on(table.subscriptionId),
+    check("membership_subscription_bolt_ons_status_check", sql`${table.status} in ('active', 'cancelled')`),
+  ],
+);
+
+export const membershipPaymentScheduleItems = pgTable(
+  "membership_payment_schedule_items",
+  {
+    id: varchar("id").primaryKey(),
+    subscriptionId: varchar("subscription_id").notNull().references(() => membershipSubscriptions.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    kind: varchar("kind").$type<"initial" | "recurring" | "bolt_on">().notNull(),
+    description: varchar("description").notNull(),
+    amountPence: integer("amount_pence").notNull(),
+    dueDate: timestamp("due_date").notNull(),
+    status: varchar("status").$type<"pending" | "paid" | "overdue" | "cancelled">().notNull().default("pending"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_membership_payment_schedule_subscription").on(table.subscriptionId),
+    index("IDX_membership_payment_schedule_player").on(table.playerId),
+    index("IDX_membership_payment_schedule_club").on(table.clubId),
+    check("membership_payment_schedule_kind_check", sql`${table.kind} in ('initial', 'recurring', 'bolt_on')`),
+    check("membership_payment_schedule_status_check", sql`${table.status} in ('pending', 'paid', 'overdue', 'cancelled')`),
+    check("membership_payment_schedule_amount_check", sql`${table.amountPence} > 0`),
+  ],
+);
+
+export const createMembershipPackageSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).optional().nullable(),
+  programme: z.string().trim().max(80).optional().nullable(),
+  benefits: z.array(membershipBenefitSchema).max(30).default([]),
+  billingFrequency: membershipBillingFrequencyEnum,
+  recurringPricePence: z.number().int().positive(),
+  initialFeePence: z.number().int().nonnegative().default(0),
+  noticePeriodDays: z.number().int().nonnegative().max(365).default(30),
+  allowPause: z.boolean().default(true),
+  allowCancel: z.boolean().default(true),
+  allowChange: z.boolean().default(true),
+});
+export const updateMembershipPackageSchema = createMembershipPackageSchema;
+export const createMembershipBoltOnSchema = z.object({
+  packageId: z.string().min(1).optional().nullable(),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).optional().nullable(),
+  entitlementKeys: z.array(z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/)).min(1).max(20),
+  benefits: z.array(membershipBenefitSchema).max(20).default([]),
+  billingFrequency: membershipBillingFrequencyEnum,
+  pricePence: z.number().int().positive(),
+});
+export const updateMembershipBoltOnSchema = createMembershipBoltOnSchema;
+export const membershipSelectionSchema = z.object({
+  packageId: z.string().min(1),
+  boltOnIds: z.array(z.string().min(1)).max(20).default([]),
+});
+export const membershipChangeSchema = membershipSelectionSchema;
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -1226,6 +1447,13 @@ export type ClubPolicyVersion = typeof clubPolicyVersions.$inferSelect;
 export type PolicyResponse = typeof policyResponses.$inferSelect;
 export type SquadNumberAllocation = typeof squadNumberAllocations.$inferSelect;
 export type SquadNumberHistory = typeof squadNumberHistory.$inferSelect;
+export type MembershipPackage = typeof membershipPackages.$inferSelect;
+export type MembershipPackageVersion = typeof membershipPackageVersions.$inferSelect;
+export type MembershipBoltOn = typeof membershipBoltOns.$inferSelect;
+export type MembershipBoltOnVersion = typeof membershipBoltOnVersions.$inferSelect;
+export type MembershipSubscription = typeof membershipSubscriptions.$inferSelect;
+export type MembershipSubscriptionBoltOn = typeof membershipSubscriptionBoltOns.$inferSelect;
+export type MembershipPaymentScheduleItem = typeof membershipPaymentScheduleItems.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;

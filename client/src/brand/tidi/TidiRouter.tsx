@@ -21,6 +21,7 @@ import ClubManagerStatus from "@/pages/club-manager-status";
 import RegistrationPage from "@/pages/registration";
 import PoliciesPage from "@/pages/policies";
 import SquadNumbersPage from "@/pages/squad-numbers";
+import MembershipsPage from "@/pages/memberships";
 import RoleSelection from "@/pages/auth/role-selection";
 import Register from "@/pages/auth/register";
 import Login from "@/pages/auth/login";
@@ -117,6 +118,7 @@ function MemberSwitch() {
         <Route path="/registration/:playerId" component={RegistrationPage} />
         <Route path="/policies" component={PoliciesPage} />
         <Route path="/squad-numbers" component={SquadNumbersPage} />
+        <Route path="/memberships" component={MembershipsPage} />
         <Route path="/posts" component={Posts} />
         <Route path="/settings" component={Settings} />
         <Route path="/login">{() => <Redirect to="/dashboard" />}</Route>
