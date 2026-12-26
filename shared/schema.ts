@@ -21,7 +21,7 @@ export const userSchema = z.object({
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   profileImageUrl: z.string().optional(),
-  roles: z.array(z.enum(["coach", "parent", "admin", "clubManager"])).default([]),
+  roles: z.array(z.enum(["coach", "parent", "admin", "clubManager", "finance"])).default([]),
   clubId: z.string().optional(),
   activeClubId: z.string().optional(),
   clubMemberships: z.array(z.object({
@@ -97,6 +97,7 @@ export const teamSchema = z.object({
   losses: z.number().default(0),
   // Whether this team trains mid-week (affects the season fee charged to parents)
   midWeekTraining: z.boolean().default(false),
+  programme: z.string().trim().max(80).optional().nullable(),
   createdAt: z.date().default(() => new Date()),
 });
 
@@ -291,7 +292,7 @@ export const users = pgTable("users", {
   firstName: varchar("first_name"), // For Replit Auth or traditional registration
   lastName: varchar("last_name"), // For Replit Auth or traditional registration
   profileImageUrl: varchar("profile_image_url"), // For Replit Auth
-  roles: json("roles").$type<("coach" | "parent" | "admin" | "clubManager")[]>().notNull().default([]),
+  roles: json("roles").$type<("coach" | "parent" | "admin" | "clubManager" | "finance")[]>().notNull().default([]),
   clubId: varchar("club_id"),
   activeClubId: varchar("active_club_id"),
   teamIds: json("team_ids").$type<string[]>().notNull().default([]),
@@ -413,6 +414,7 @@ export const teams = pgTable("teams", {
   draws: integer("draws").notNull().default(0),
   losses: integer("losses").notNull().default(0),
   midWeekTraining: boolean("mid_week_training").notNull().default(false),
+  programme: varchar("programme"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -1182,6 +1184,46 @@ export const squadNumberRangeSchema = z.object({
   path: ["max"],
 });
 
+export const adminReportTypeEnum = z.enum(["members", "registrations", "squad_numbers", "fees"]);
+export type AdminReportType = z.infer<typeof adminReportTypeEnum>;
+export const adminFieldScopeEnum = z.enum(["general", "finance", "welfare"]);
+export type AdminFieldScope = z.infer<typeof adminFieldScopeEnum>;
+
+export const adminDashboardQuerySchema = z.object({
+  clubId: z.string().min(1).optional(),
+  teamId: z.string().min(1).optional(),
+  programme: z.string().trim().min(1).max(80).optional(),
+  season: z.string().regex(/^\d{4}\/\d{2}$/).optional(),
+});
+export type AdminDashboardQuery = z.infer<typeof adminDashboardQuerySchema>;
+
+export const adminExportQuerySchema = adminDashboardQuerySchema.extend({
+  report: adminReportTypeEnum,
+  fieldScope: adminFieldScopeEnum.optional(),
+});
+export type AdminExportQuery = z.infer<typeof adminExportQuerySchema>;
+
+export const adminExportAudits = pgTable(
+  "admin_export_audits",
+  {
+    id: varchar("id").primaryKey(),
+    actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    reportType: varchar("report_type").$type<AdminReportType>().notNull(),
+    fieldScope: varchar("field_scope").$type<AdminFieldScope>().notNull(),
+    filters: jsonb("filters").$type<Record<string, string | null>>().notNull().default(sql`'{}'::jsonb`),
+    rowCount: integer("row_count").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_admin_export_audits_club").on(table.clubId, table.createdAt),
+    index("IDX_admin_export_audits_actor").on(table.actorUserId, table.createdAt),
+    check("admin_export_audits_report_check", sql`${table.reportType} in ('members', 'registrations', 'squad_numbers', 'fees')`),
+    check("admin_export_audits_scope_check", sql`${table.fieldScope} in ('general', 'finance', 'welfare')`),
+    check("admin_export_audits_row_count_check", sql`${table.rowCount} >= 0`),
+  ],
+);
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -1226,6 +1268,7 @@ export type ClubPolicyVersion = typeof clubPolicyVersions.$inferSelect;
 export type PolicyResponse = typeof policyResponses.$inferSelect;
 export type SquadNumberAllocation = typeof squadNumberAllocations.$inferSelect;
 export type SquadNumberHistory = typeof squadNumberHistory.$inferSelect;
+export type AdminExportAudit = typeof adminExportAudits.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;

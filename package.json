@@ -21,6 +21,9 @@
     "check": "tsc",
     "test:payments": "tsx --test server/payments/payment-rules.test.ts",
     "test:registration": "tsx --test shared/registration-readiness.test.ts shared/trialist-event-access.test.ts shared/consent-rules.test.ts server/services/registration-consent.integration.test.ts",
+    "test:admin": "tsx --test server/services/admin-dashboard.integration.test.ts",
+    "test:squad-numbers": "tsx --test shared/squad-number-rules.test.ts server/services/squad-number.integration.test.ts",
+    "test:calendar": "tsx --test server/services/club-calendar.integration.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
