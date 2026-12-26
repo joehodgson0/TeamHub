@@ -65,7 +65,7 @@ function NavDropdown({
     closeTimer.current = window.setTimeout(() => {
       openedByHover.current = false;
       setOpen(false);
-    }, 180);
+    }, 280);
   }
 
   useEffect(() => {

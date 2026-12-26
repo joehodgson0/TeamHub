@@ -123,6 +123,7 @@ html[data-brand="tidi"] h4 {
   text-transform: uppercase;
   text-decoration: none;
   white-space: nowrap;
+  line-height: 1;
 }
 
 .tidi-nav a[aria-current="page"],
@@ -134,8 +135,17 @@ html[data-brand="tidi"] h4 {
 
 .tidi-nav-menu {
   position: relative;
-  padding-bottom: 0.55rem;
-  margin-bottom: -0.55rem;
+  padding-bottom: 0.7rem;
+  margin-bottom: -0.7rem;
+}
+
+.tidi-nav-menu.is-open::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 13.5rem;
+  height: 0.7rem;
 }
 
 .tidi-nav-menu-button {
@@ -446,6 +456,10 @@ html[data-brand="tidi"] h4 {
   .tidi-nav-menu {
     padding-bottom: 0;
     margin-bottom: 0;
+  }
+
+  .tidi-nav-menu.is-open::after {
+    display: none;
   }
 
   .tidi-nav-menu-panel {
