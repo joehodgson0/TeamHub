@@ -139,13 +139,9 @@ html[data-brand="tidi"] h4 {
   margin-bottom: -0.7rem;
 }
 
-.tidi-nav-menu.is-open::after {
-  content: "";
-  position: absolute;
-  top: 100%;
-  left: 0;
-  width: 13.5rem;
-  height: 0.7rem;
+.tidi-nav-menu.is-open {
+  padding-right: 12rem;
+  margin-right: -12rem;
 }
 
 .tidi-nav-menu-button {
@@ -458,8 +454,9 @@ html[data-brand="tidi"] h4 {
     margin-bottom: 0;
   }
 
-  .tidi-nav-menu.is-open::after {
-    display: none;
+  .tidi-nav-menu.is-open {
+    padding-right: 0;
+    margin-right: 0;
   }
 
   .tidi-nav-menu-panel {
