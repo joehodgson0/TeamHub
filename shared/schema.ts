@@ -1076,6 +1076,12 @@ export const consentResponseRequestSchema = z.object({
   policyId: z.string().min(1),
   response: consentResponseEnum,
 });
+export const startPlayerRegistrationSchema = z.object({
+  name: z.string().trim().min(2).max(200),
+  dateOfBirth: z.coerce.date().refine((date) => date <= new Date(), "Date of birth cannot be in the future"),
+  teamCode: z.string().trim().min(1).max(40),
+});
+
 export const registrationDraftSchema = z.object({
   firstName: z.string().optional(),
   lastName: z.string().optional(),

@@ -4,6 +4,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { registrationMissingLabel } from "@shared/registration-readiness";
 
 export default function TrialistPromotionPanel({ teamId }: { teamId: string }) {
   const { toast } = useToast();
@@ -34,20 +35,30 @@ export default function TrialistPromotionPanel({ teamId }: { teamId: string }) {
     <Card data-testid="trialist-promotion-panel">
       <CardHeader><CardTitle>Trialists awaiting promotion</CardTitle></CardHeader>
       <CardContent className="space-y-3">
-        {rows.map((row: any) => (
-          <div key={row.playerId} className="rounded-lg border p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="font-medium">{row.playerName}</p>
-              <Badge variant="secondary">Trialist</Badge>
+        {rows.map((row: any) => {
+          const canPromote = Boolean(row.ready);
+          return (
+            <div key={row.playerId} className="rounded-lg border p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="font-medium">{row.playerName}</p>
+                <Badge variant="secondary">Trialist</Badge>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {row.ready
+                  ? "All registration checks are complete."
+                  : `Missing: ${(row.missing || []).map((item: string) => registrationMissingLabel(item)).join("; ")}`}
+              </p>
+              <Button
+                size="sm"
+                onClick={() => promote.mutate(row.playerId)}
+                disabled={promote.isPending || !canPromote}
+                data-testid={`button-promote-${row.playerId}`}
+              >
+                Promote to full member
+              </Button>
             </div>
-            <p className="text-sm text-muted-foreground">
-              {row.ready ? "All registration checks are complete." : `Missing: ${(row.missing || []).join(", ")}`}
-            </p>
-            <Button size="sm" onClick={() => promote.mutate(row.playerId)} disabled={promote.isPending}>
-              Promote to full member
-            </Button>
-          </div>
-        ))}
+          );
+        })}
       </CardContent>
     </Card>
   );

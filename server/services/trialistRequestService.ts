@@ -5,6 +5,7 @@ import { getEmailProvider } from "../email";
 import { playerRegistrations, players, playerGuardians, teams, trialistRequests, users } from "@shared/schema";
 import { dependentDateKey, normalizeDependentName } from "./dependentIdentity";
 import { markAcceptedTrialist } from "./registrationService";
+import { splitPlayerName } from "@shared/player-name";
 
 const TRIALIST_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -294,7 +295,7 @@ export async function acceptTrialistInvitation(params: {
     const [team] = await tx.select().from(teams).where(eq(teams.id, request.teamId)).limit(1);
     if (!user || !team) throw new TrialistRequestError("The invited team or account no longer exists", 404);
     if (!user.email || user.email.trim().toLowerCase() !== request.email) {
-      throw new TrialistRequestError(`Sign in using ${request.email} to accept this invitation`, 403);
+      throw new TrialistRequestError("Sign in with the invited email address to accept this invitation", 403);
     }
     if (user.clubId && user.clubId !== team.clubId) {
       throw new TrialistRequestError("This account already belongs to a different club", 403);
@@ -324,14 +325,17 @@ export async function acceptTrialistInvitation(params: {
     await tx.update(users).set({ roles, clubId: team.clubId, updatedAt: new Date() }).where(eq(users.id, user.id));
 
     const playerId = `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    const named = splitPlayerName(params.dependentName);
     const [player] = await tx.insert(players).values({
       id: playerId,
-      name: params.dependentName.trim().replace(/\s+/g, " "),
+      name: named.name,
       dateOfBirth: params.dependentDateOfBirth,
       teamId: team.id,
       parentId: user.id,
       attendance: 0,
       totalEvents: 0,
+      firstName: named.firstName,
+      lastName: named.lastName,
     }).returning();
     await tx.insert(playerGuardians).values({ playerId, userId: user.id }).onConflictDoNothing();
     await tx.update(teams).set({ playerIds: [...new Set([...(team.playerIds || []), playerId])] }).where(eq(teams.id, team.id));

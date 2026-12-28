@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ClipboardList } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { registrationMissingLabel } from "@shared/registration-readiness";
 
 type RegistrationRow = {
   playerId: string;
@@ -12,6 +13,7 @@ type RegistrationRow = {
   membershipStatus: string;
   ready: boolean;
   missing: string[];
+  trialExpiresAt?: string | null;
 };
 
 type OutstandingConsent = {
@@ -21,13 +23,6 @@ type OutstandingConsent = {
   title: string;
   required: boolean;
   currentVersion: number;
-};
-
-const missingLabel: Record<string, string> = {
-  forms: "Complete player, emergency and medical forms",
-  required_consent: "Accept required club policies",
-  payment_schedule: "Set up a payment schedule",
-  initial_payment: "Pay the initial fee or ask the club for a waiver",
 };
 
 export default function RegistrationActionsWidget() {
@@ -68,8 +63,11 @@ export default function RegistrationActionsWidget() {
                   <p className="font-medium">{row.playerName}</p>
                   <Badge variant="secondary">{row.membershipStatus === "trialist" ? "Trialist" : "Full member"}</Badge>
                 </div>
+                {row.trialExpiresAt && (
+                  <p className="text-sm">Trial expires on {new Date(row.trialExpiresAt).toLocaleDateString("en-GB")}</p>
+                )}
                 <ul className="text-sm text-muted-foreground list-disc pl-5">
-                  {row.membershipStatus === "trialist" && row.missing.map((item) => <li key={item}>{missingLabel[item] || item}</li>)}
+                  {row.membershipStatus === "trialist" && row.missing.map((item) => <li key={item}>{registrationMissingLabel(item)}</li>)}
                   {outstanding.filter((item) => item.playerId === row.playerId).map((item) => (
                     <li key={`${item.playerId}-${item.policyId}`}>
                       {item.required ? "Re-accept" : "Respond to"} {item.title} (version {item.currentVersion})
