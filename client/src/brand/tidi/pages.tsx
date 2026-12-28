@@ -1,9 +1,8 @@
-import { FormEvent, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import {
   companyLegal,
-  contactServices,
   marqueeItems,
   programmes,
   socialLinks,
@@ -11,16 +10,124 @@ import {
   type ProgrammeContent,
 } from "./content";
 
-const navLinks = [
+const primaryNavLinks = [
   { href: "/home", label: "Home" },
   { href: "/about-tidi", label: "About TIDI" },
   { href: "/tidi-id", label: "TIDI ID" },
   { href: "/tidification", label: "TIDIfication" },
-  ...programmes.map((programme) => ({ href: `/${programme.slug}`, label: programme.navLabel })),
+];
+
+const programmeNavLinks = programmes.map((programme) => ({
+  href: `/${programme.slug}`,
+  label: programme.navLabel,
+}));
+
+const moreNavLinks = [
+  { href: "/store", label: "Store" },
   { href: "/merchandise", label: "Merchandise" },
   { href: "/associated-clubs", label: "Associated Clubs" },
-  { href: "/contact", label: "Contact us" },
 ];
+
+const contactNavLink = { href: "/contact", label: "Contact us" };
+
+function NavDropdown({
+  label,
+  items,
+  location,
+  onNavigate,
+}: {
+  label: string;
+  items: Array<{ href: string; label: string }>;
+  location: string;
+  onNavigate: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const openedByHover = useRef(false);
+  const active = items.some((item) => item.href === location);
+
+  function cancelClose() {
+    if (closeTimer.current != null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }
+
+  function openMenu() {
+    cancelClose();
+    openedByHover.current = true;
+    setOpen(true);
+  }
+
+  function scheduleClose() {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => {
+      openedByHover.current = false;
+      setOpen(false);
+    }, 280);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!menuRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => () => cancelClose(), []);
+
+  return (
+    <div
+      ref={menuRef}
+      className={`tidi-nav-menu ${open ? "is-open" : ""}`}
+      onMouseEnter={openMenu}
+      onMouseLeave={scheduleClose}
+    >
+      <button
+        type="button"
+        className={`tidi-nav-menu-button ${active ? "is-active" : ""}`}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => {
+          cancelClose();
+          if (openedByHover.current && open) {
+            openedByHover.current = false;
+            setOpen(true);
+            return;
+          }
+          setOpen((value) => !value);
+        }}
+      >
+        {label}
+      </button>
+      <div className="tidi-nav-menu-panel" hidden={!open}>
+        {items.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-current={location === item.href ? "page" : undefined}
+            onClick={() => {
+              setOpen(false);
+              onNavigate();
+            }}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function MarketingLayout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
@@ -33,7 +140,7 @@ export function MarketingLayout({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <header className="tidi-header">
-        <div className="tidi-header-inner flex items-center justify-between gap-4 py-3">
+        <div className="tidi-header-inner tidi-header-bar">
           <Link href="/home" className="tidi-brand" onClick={() => setOpen(false)}>
             <img src="/crest.webp" alt="" />
             <div>
@@ -50,34 +157,53 @@ export function MarketingLayout({ children }: { children: ReactNode }) {
           >
             Menu
           </button>
-        </div>
-        <nav id="tidi-nav" className={`tidi-nav tidi-header-inner pb-3 ${open ? "is-open" : ""}`} aria-label="Primary">
-          {navLinks.map((item) => (
+          <nav id="tidi-nav" className={`tidi-nav ${open ? "is-open" : ""}`} aria-label="Primary">
+            {primaryNavLinks.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={location === item.href ? "page" : undefined}
+                onClick={() => setOpen(false)}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <NavDropdown
+              label="Programmes"
+              items={programmeNavLinks}
+              location={location}
+              onNavigate={() => setOpen(false)}
+            />
+            <NavDropdown
+              label="More"
+              items={moreNavLinks}
+              location={location}
+              onNavigate={() => setOpen(false)}
+            />
             <Link
-              key={item.href}
-              href={item.href}
-              aria-current={location === item.href ? "page" : undefined}
+              href={contactNavLink.href}
+              aria-current={location === contactNavLink.href || location === "/contact-us" ? "page" : undefined}
               onClick={() => setOpen(false)}
             >
-              {item.label}
+              {contactNavLink.label}
             </Link>
-          ))}
-          {isAuthenticated ? (
-            <>
-              <Link href="/dashboard" onClick={() => setOpen(false)}>Dashboard</Link>
-              <button type="button" className="tidi-text-link" onClick={() => logout()}>
-                Sign out{user?.firstName ? ` (${user.firstName})` : ""}
-              </button>
-            </>
-          ) : (
-            <>
-              <Link href="/register" className="tidi-register" onClick={() => setOpen(false)}>
-                Register
-              </Link>
-              <Link href="/login" onClick={() => setOpen(false)}>Login</Link>
-            </>
-          )}
-        </nav>
+            {isAuthenticated ? (
+              <>
+                <Link href="/dashboard" onClick={() => setOpen(false)}>Dashboard</Link>
+                <button type="button" className="tidi-text-link" onClick={() => logout()}>
+                  Sign out{user?.firstName ? ` (${user.firstName})` : ""}
+                </button>
+              </>
+            ) : (
+              <>
+                <Link href="/register" className="tidi-register" onClick={() => setOpen(false)}>
+                  Register
+                </Link>
+                <Link href="/login" onClick={() => setOpen(false)}>Login</Link>
+              </>
+            )}
+          </nav>
+        </div>
       </header>
       <main id="tidi-content">{children}</main>
       <Marquee />
@@ -110,15 +236,6 @@ export function Marquee() {
         ))}
       </div>
     </div>
-  );
-}
-
-export function TodoNote({ children }: { children: string }) {
-  return (
-    <p className="tidi-todo" role="note">
-      <strong>TODO: </strong>
-      {children}
-    </p>
   );
 }
 
@@ -418,7 +535,6 @@ export function ProgrammePage({ programme }: { programme: ProgrammeContent }) {
           </div>
           <img src={programme.crest} alt="" className="w-28" />
         </div>
-        {programme.todo && <TodoNote>{programme.todo}</TodoNote>}
         {programme.points.length > 0 && (
           <ul className="mt-6 grid gap-2 md:grid-cols-2">
             {programme.points.map((point) => (
@@ -453,59 +569,27 @@ export function ProgrammePage({ programme }: { programme: ProgrammeContent }) {
 }
 
 export function ContactPage() {
-  const [sent, setSent] = useState(false);
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSent(true);
-  }
-
   return (
     <div className="tidi-main tidi-section">
       <p className="tidi-kicker">TiDI Sports Academy</p>
       <h1 className="tidi-page-title">We are here to help</h1>
       <p className="tidi-lead">
-        If you require any further information on products and services, please complete the contact form. Responses within 48hrs (enquiries).
+        Thank you for your interest in TiDI Sports Academy. Online enquiries will open shortly.
       </p>
-      <TodoNote>
-        Enquiry delivery is not connected. TiDI has not confirmed an inbox, and this form does not send or store your message. Joe needs to confirm the destination address before this can email anyone.
-      </TodoNote>
-      <form className="mt-6 grid max-w-xl gap-4" onSubmit={onSubmit}>
-        <label className="grid gap-1 text-sm">
-          First name (required)
-          <input required name="firstName" className="h-10 rounded-sm border border-input bg-background px-3" autoComplete="given-name" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Last name (required)
-          <input required name="lastName" className="h-10 rounded-sm border border-input bg-background px-3" autoComplete="family-name" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Email (required)
-          <input required type="email" name="email" className="h-10 rounded-sm border border-input bg-background px-3" autoComplete="email" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Phone
-          <input name="phone" className="h-10 rounded-sm border border-input bg-background px-3" autoComplete="tel" />
-        </label>
-        <label className="grid gap-1 text-sm">
-          What services are you interested in?
-          <select name="service" className="h-10 rounded-sm border border-input bg-background px-3" defaultValue="General enquiry">
-            {contactServices.map((service) => (
-              <option key={service}>{service}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Question
-          <textarea name="question" rows={5} className="rounded-sm border border-input bg-background px-3 py-2" />
-        </label>
-        <button type="submit" className="tidi-register w-fit">Submit</button>
-        {sent && (
-          <p role="status" className="text-sm text-[#e3c589]">
-            Nothing was sent. Delivery stays off until an inbox is confirmed.
-          </p>
-        )}
-      </form>
+      <div className="tidi-coming-soon mt-6 max-w-xl" role="status">
+        <p className="tidi-kicker">Coming soon</p>
+        <h2 className="mt-2 text-3xl uppercase">Contact form</h2>
+        <p className="mt-3">
+          The enquiry form is not accepting messages yet. Please check back soon, or follow TiDI on social media for academy news and programme updates.
+        </p>
+        <div className="tidi-social mt-4">
+          {socialLinks.map((link) => (
+            <a key={link.label} href={link.href} rel="noreferrer" target="_blank">
+              {link.label}
+            </a>
+          ))}
+        </div>
+      </div>
       <p className="mt-8 text-sm text-[#b6cbd3]">{companyLegal.office}</p>
     </div>
   );
@@ -516,10 +600,13 @@ export function StorePage() {
     <div className="tidi-main tidi-section">
       <p className="tidi-kicker">Store</p>
       <h1 className="tidi-page-title">Store</h1>
-      <TodoNote>
-        Checkout is not connected to TeamHub payments. Prices below are the public Squarespace store prices, shown for reference only. Nothing on this page takes a payment. Membership charges, once agreed, belong in the signed-in fees flow and are stored as integer pence.
-      </TodoNote>
-      <div className="tidi-grid">
+      <p className="tidi-lead">
+        Browse current TiDI memberships, Soccer School and awards listings. Online checkout is coming soon, so these prices are shown for information only.
+      </p>
+      <p className="mt-3 max-w-3xl text-[#d0dfe4]">
+        Register your interest and the academy will share joining details when enrolment opens.
+      </p>
+      <div className="tidi-grid mt-8">
         {storeProducts.map((product) => (
           <article key={product.name} className="tidi-card">
             {product.image && <img src={product.image} alt="" className="mb-3 h-40 w-full object-cover" />}
@@ -543,10 +630,12 @@ export function MerchandisePage() {
     <div className="tidi-main tidi-section">
       <p className="tidi-kicker">Merchandise</p>
       <h1 className="tidi-page-title">Merchandise</h1>
-      <TodoNote>
-        The Merchandise navigation item returns 404 on the current Squarespace site. There is no separate kit catalogue to recreate. The live store lists memberships, soccer school and awards tickets.
-      </TodoNote>
-      <p className="tidi-lead">Kit ordering is still to be agreed with Joe. Signed-in families and staff can request and allocate squad numbers from the Squad numbers page. The kit shop is not part of this website yet.</p>
+      <p className="tidi-lead">
+        Official TiDI kit and merchandise will be available here. The kit shop is coming soon.
+      </p>
+      <p className="mt-3 max-w-3xl text-[#d0dfe4]">
+        In the meantime, current membership and programme listings are on the store page.
+      </p>
       <p className="mt-6">
         <Link href="/store" className="tidi-text-link">View the current store listings</Link>
       </p>
@@ -560,11 +649,11 @@ export function AssociatedClubsPage() {
     <div className="tidi-main tidi-section">
       <p className="tidi-kicker">Associated clubs</p>
       <h1 className="tidi-page-title">Associated clubs</h1>
-      <TodoNote>
-        The Associated Clubs page returns 404 on the current site. Royal Greenwich Borough FC is the partner named in the TiDI brief. Publish Beckenham Royals or any other affiliate only after Joe confirms the public wording.
-      </TodoNote>
       <p className="tidi-lead">
-        One TiDI membership can belong to more than one club. Choosing this website, or a brand name, does not open another club’s players, medical details, fees or messages. Club access still comes from the person’s membership on the TeamHub API.
+        TiDI Sports Academy works alongside partner clubs to support player development. A full public list of associated clubs will be published here.
+      </p>
+      <p className="mt-3 max-w-3xl text-[#d0dfe4]">
+        Register your interest to hear academy news, or visit the programme pages to explore how TiDI develops players.
       </p>
       <p className="mt-6">
         <Link href="/register" className="tidi-register">Register</Link>

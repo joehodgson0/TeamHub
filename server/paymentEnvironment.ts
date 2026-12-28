@@ -7,5 +7,7 @@ export function isPublishedDeployment(): boolean {
 }
 
 export function areMockPaymentsEnabled(): boolean {
-  return !isPublishedDeployment();
+  if (isPublishedDeployment()) return false;
+  const nodeEnv = (process.env.NODE_ENV || "").trim();
+  return nodeEnv === "development" || nodeEnv === "test";
 }

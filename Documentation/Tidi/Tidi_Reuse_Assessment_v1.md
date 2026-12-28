@@ -1,6 +1,21 @@
 # TiDI - TeamHub reuse and remaining-work assessment
 
-Date: 3 December 2026. Status: source-based planning assessment, not runtime acceptance or a fixed quote.
+Date: 26 December 2026. Status: updated after Phase 1 delivery on the `tidi` branch. The December planning scores below are retained as the original baseline; the Phase 1 status section records what is now implemented. This remains a source-based assessment, not runtime acceptance or a fixed quote.
+
+## Phase 1 implementation status
+
+Six Phase 1 features are now implemented and merged on `tidi`:
+
+| Phase 1 feature | Functional area | Current status on `tidi` |
+|---|---|---|
+| TiDI website | FR-15 | Implemented. Separate TiDI public site, brand presentation, marketing pages and `build:tidi` / independent website deployment path. Some visitor pages remain coming-soon where live programme, store or contact details are not yet published. |
+| Registration, trialists and consent | FR-01, FR-02 | Implemented. Draft registration, trialist status and configurable expiry, promotion gated by registration/payment/waiver readiness, versioned club policies, guardian acceptance history and re-acceptance. |
+| Club calendar | FR-08 | Implemented. Existing team events plus club-wide events and a club calendar for club managers. Trialists can see training and are blocked from matches and tournaments. |
+| Squad numbers | FR-06 | Implemented. Available-number view, parent requests, staff reservation/approval/release, uniqueness per team and season, and allocation history. Kit-order linkage remains outstanding because the kit shop is not built. |
+| Admin dashboard and exports | FR-12 | Implemented. Club-scoped administration dashboard, work-queue totals, CSV exports and privileged export audit. Kit/order queues remain outstanding with FR-05. |
+| Membership packages and subscriptions | FR-03 | Implemented. Versioned packages and benefits, bolt-ons, child subscriptions, integer-pence payment schedules, entitlements, and pause/cancel/change lifecycle. Automatic provider collection remains under FR-04. |
+
+These deliveries change the original planning picture: FR-01, FR-02, FR-03, FR-06, FR-08, FR-12 and FR-15 are no longer at the December baseline coverage. Remaining quoted work is concentrated in kit shop/orders (FR-05), payment-provider collection and reconciliation (FR-04), remaining communication templates (FR-09), residual multi-club restrictions (FR-13), release hardening (FR-14), and launch copy/inbox/checkout details on the public site.
 
 ## Companion documents
 
@@ -13,7 +28,9 @@ The estimate covers the TiDI website and core membership operations only: FR-01 
 
 Each of 12 scoped function groups has five explicit checkpoints. Score 1 = code-backed functional implementation found, 0.5 = a limited/partial implementation, 0 = the required workflow was not found in the reviewed code. This is an equal-checkpoint coverage index, not a percentage of code, build hours saved, or production readiness. Shared accounts/payments used by a new module do not count as an implemented shop or number-allocation workflow. Negative findings mean not located in the reviewed repository, not proof about separate deployments.
 
-Result: **27/60 points = 45% existing functional coverage**, with **55% remaining or partial**. Both high-coverage features and new features still need integration and validation. Percentages are independent of effort estimates.
+December 2026 baseline result: **27/60 points = 45% existing functional coverage**, with **55% remaining or partial**. Both high-coverage features and new features still need integration and validation. Percentages are independent of effort estimates.
+
+That baseline predates the six Phase 1 features now merged on `tidi`. Use the Phase 1 implementation status above for current coverage; do not treat the December checkpoint tables as a statement that those workflows are still missing.
 
 ## Confirmed launch and scale
 
@@ -56,11 +73,13 @@ GBP 1,000 upfront leaves GBP 12,200 build recovery: approximately GBP 508.33/mon
 
 ## Detailed evidence and scored checkpoints
 
-### FR-01 Registration and trialists - 60%
+### FR-01 Registration and trialists - 60% at December baseline; implemented in Phase 1
 
-Existing: Accounts, detailed dependant forms, emergency/medical fields, team codes and shared guardians.
+December baseline existing: Accounts, detailed dependant forms, emergency/medical fields, team codes and shared guardians.
 
-Remaining: Add draft/completion state, trial membership, configurable expiry, coach promotion and payment/consent/waiver readiness. Cross-club access is costed under FR-13; event enforcement is shared with FR-08.
+December baseline remaining: Add draft/completion state, trial membership, configurable expiry, coach promotion and payment/consent/waiver readiness. Cross-club access is costed under FR-13; event enforcement is shared with FR-08.
+
+Phase 1 on `tidi`: draft registration, trial membership, club-configurable trial expiry, staff promotion, and readiness checks for form completion, required consent, payment schedule and waiver are now in `server/services/registrationService.ts`, `shared/registration-readiness.ts` and `migrations/0007_registration_trialists_consent.sql`. Residual same-club invitation checks remain under FR-13.
 
 | Checkpoint | Score |
 |---|---:|
@@ -74,11 +93,13 @@ Evidence: `shared/schema.ts:123`, `shared/schema.ts:433`, `server/routes.ts:148`
 
 Hours: 10 new + 6 adaptation + 4 validation = 20 AI-assisted hours; range 16-28. Conventional comparison: 36 hours.
 
-### FR-02 Consent and policies - 30%
+### FR-02 Consent and policies - 30% at December baseline; implemented in Phase 1
 
-Existing: Photography, social-media and medical consent fields and form inputs. Form requires a response, but this is not a versioned policy system.
+December baseline existing: Photography, social-media and medical consent fields and form inputs. Form requires a response, but this is not a versioned policy system.
 
-Remaining: Build policy configuration, versions, guardian acceptance history, required/optional checks and reacceptance actions. Preserve the agreed one-guardian and existing-team-access rules.
+December baseline remaining: Build policy configuration, versions, guardian acceptance history, required/optional checks and reacceptance actions. Preserve the agreed one-guardian and existing-team-access rules.
+
+Phase 1 on `tidi`: club policy configuration, version publishing, guardian/version/time acceptance history, required versus optional rules, and re-acceptance after a new version are now in `server/services/consentService.ts`, `shared/consent-rules.ts` and the `/policies` screens.
 
 | Checkpoint | Score |
 |---|---:|
@@ -92,11 +113,13 @@ Evidence: `shared/schema.ts:164`, `shared/schema.ts:454`, `client/src/components
 
 Hours: 8 new + 2 adaptation + 4 validation = 14 AI-assisted hours; range 10-20. Conventional comparison: 28 hours.
 
-### FR-03 Packages and subscriptions - 40%
+### FR-03 Packages and subscriptions - 40% at December baseline; implemented in Phase 1
 
-Existing: Fee plans, schedules, full/instalment options, enrolments and management screens.
+December baseline existing: Fee plans, schedules, full/instalment options, enrolments and management screens.
 
-Remaining: Add package/benefit definitions and comparison, bolt-ons, child-specific entitlements and agreed renewal/cancellation/change behaviour. Reuse existing fee generation; automatic collection is costed under FR-04.
+December baseline remaining: Add package/benefit definitions and comparison, bolt-ons, child-specific entitlements and agreed renewal/cancellation/change behaviour. Reuse existing fee generation; automatic collection is costed under FR-04.
+
+Phase 1 on `tidi`: versioned packages, published offers, bolt-ons, child subscriptions, entitlement keys, integer-pence schedules, and pause/resume/cancel/change behaviour are now in `server/services/membershipPackageService.ts`, `shared/membership-package-rules.ts`, `client/src/pages/memberships.tsx` and `migrations/0011_membership_packages_subscriptions.sql`. Automatic card collection is still FR-04.
 
 | Checkpoint | Score |
 |---|---:|
@@ -146,11 +169,13 @@ Evidence: `shared/schema.ts:259`, `shared/schema.ts:531`, `shared/schema.ts:744`
 
 Hours: 16 new + 4 adaptation + 4 validation = 24 AI-assisted hours; range 18-36. Conventional comparison: 44 hours.
 
-### FR-06 Squad-number allocation - 0%
+### FR-06 Squad-number allocation - 0% at December baseline; implemented in Phase 1
 
-Existing: Player/team records and generic permissions can be reused; no squad-number allocation model was found.
+December baseline existing: Player/team records and generic permissions can be reused; no squad-number allocation model was found.
 
-Remaining: Build allocation records and uniqueness constraint, requests, approval/reservation UI and ordered-number history. Final uniqueness scope and release rules need agreement.
+December baseline remaining: Build allocation records and uniqueness constraint, requests, approval/reservation UI and ordered-number history. Final uniqueness scope and release rules need agreement.
+
+Phase 1 on `tidi`: available-number view, parent requests, staff reservation/approval/amend/release, uniqueness per team and season, and allocation history are now in `server/services/squadNumberService.ts`, `client/src/pages/squad-numbers.tsx` and `migrations/0009_squad_number_allocation.sql`. Linking a number to a kit order remains outstanding until FR-05 exists.
 
 | Checkpoint | Score |
 |---|---:|
@@ -164,11 +189,13 @@ Evidence: `shared/schema.ts:399`, `shared/schema.ts:433`, `server/routes.ts`.
 
 Hours: 6 new + 2 adaptation + 2 validation = 10 AI-assisted hours; range 6-16. Conventional comparison: 20 hours.
 
-### FR-08 Basic events and participation - 80%
+### FR-08 Basic events and participation - 80% at December baseline; club calendar implemented in Phase 1
 
-Existing: Event screens, recurrence, arrival offsets, directions helpers, availability and attendance logic.
+December baseline existing: Event screens, recurrence, arrival offsets, directions helpers, availability and attendance logic.
 
-Remaining: Apply trialist visibility and audit all event/direct-link paths. Fix legacy access gaps as part of the central hardening work, rather than rebuilding calendar screens. No new league feed, external calendar subscription or league table is assumed.
+December baseline remaining: Apply trialist visibility and audit all event/direct-link paths. Fix legacy access gaps as part of the central hardening work, rather than rebuilding calendar screens. No new league feed, external calendar subscription or league table is assumed.
+
+Phase 1 on `tidi`: club-wide events and a club calendar are now in `server/services/clubCalendarService.ts` and `migrations/0008_club_wide_events.sql`. Trialist match/tournament visibility is enforced in `shared/trialist-event-access.ts` and `server/services/eventVisibilityService.ts`. Legacy route hardening remains under FR-14.
 
 | Checkpoint | Score |
 |---|---:|
@@ -200,11 +227,13 @@ Evidence: `server/routes.ts:2193`, `server/routes.ts:2402`, `server/services/tea
 
 Hours: 2 new + 2 adaptation + 4 validation = 8 AI-assisted hours; range 6-12. Conventional comparison: 14 hours.
 
-### FR-12 Core administration and exports - 50%
+### FR-12 Core administration and exports - 50% at December baseline; implemented in Phase 1
 
-Existing: Club-manager workflows, team/player screens, fee overview and a financial CSV export.
+December baseline existing: Club-manager workflows, team/player screens, fee overview and a financial CSV export.
 
-Remaining: Add a consolidated core action view and export adjustments, connect new registration/consent/kit/number records and record privileged actions. Individual feature administration remains in its own estimate.
+December baseline remaining: Add a consolidated core action view and export adjustments, connect new registration/consent/kit/number records and record privileged actions. Individual feature administration remains in its own estimate.
+
+Phase 1 on `tidi`: the `/administration` dashboard, scoped filters, registration/consent/squad-number/calendar/fee totals, CSV exports and `admin_export_audits` are now in `server/services/adminDashboardService.ts`, `client/src/pages/administration.tsx` and `migrations/0010_admin_dashboard_exports.sql`. Kit/order queues remain outstanding with FR-05.
 
 | Checkpoint | Score |
 |---|---:|
@@ -254,11 +283,13 @@ Evidence: `server/routes.ts:79`, `server/routes.ts:83`, `server/routes.ts:1018`,
 
 Hours: 0 new + 16 adaptation + 8 validation = 24 AI-assisted hours; range 18-36. Conventional comparison: 32 hours.
 
-### FR-15 TiDI responsive website - 40%
+### FR-15 TiDI responsive website - 40% at December baseline; implemented in Phase 1
 
-Existing: React/Vite application, shared UI components, routing and TeamHub landing page.
+December baseline existing: React/Vite application, shared UI components, routing and TeamHub landing page.
 
-Remaining: Create the agreed small TiDI public site, adapt branding/navigation, wire in completed core journeys and configure TiDI deployment. Website integration/accessibility checks are included; feature-specific screens belong in their own estimates. Client supplies approved copy and brand assets.
+December baseline remaining: Create the agreed small TiDI public site, adapt branding/navigation, wire in completed core journeys and configure TiDI deployment. Website integration/accessibility checks are included; feature-specific screens belong in their own estimates. Client supplies approved copy and brand assets.
+
+Phase 1 on `tidi`: the TiDI public site, brand flag, marketing pages, signed-in TiDI routing and independent website build/deploy path are now in `client/src/brand/tidi/`, `Documentation/Tidi/TiDI_Website.md` and `Documentation/Tidi/Independent_Deployments.md`. Remaining public-site work is launch hygiene: visitor-facing copy for unfinished programme/store/contact pages, a contact inbox, store checkout, and production domain cutover. TiDI is desktop-first for this launch; new mobile work stays outside the quoted scope.
 
 | Checkpoint | Score |
 |---|---:|
@@ -274,12 +305,23 @@ Hours: 8 new + 6 adaptation + 4 validation = 18 AI-assisted hours; range 12-28. 
 
 ## Material findings affecting the estimate
 
+December 2026 findings, retained for history:
+
 - Multi-club parents are not currently complete: server/routes.ts explicitly rejects adding a dependant or guardian across different clubs; some client screens use a single clubId.
 - Basic consent fields exist, but versioned policy wording, guardian acceptance audit and reacceptance records were not located.
 - No trialist status, configurable expiry, promotion gate or registration-specific payment waiver was located.
 - Kit-request posts and kit fee categories are not a product catalogue, order or fulfilment system; no squad-number model was located.
 - Fee schedules and saved-card setup exist, but an application-level recurring automatic collection/subscription lifecycle was not located; confirm the actual configured provider setup.
 - Some reused event/team/post routes lack local resource checks; middleware inspection did not establish blanket authentication/authorisation. Broader admin scope, sensitive response bodies, full-response logging, request-protection exemptions and production mock guards need review. This is a static finding, not a live exploit test.
+
+Current findings after Phase 1 on `tidi`:
+
+- Registration, trialists, versioned consent, club calendar, squad numbers, administration exports and membership packages/subscriptions are implemented. The December “not located” findings for those workflows are superseded.
+- Membership packages now store a subscription lifecycle and integer-pence schedules. Automatic provider collection, failed-collection handling and live reconciliation remain FR-04 work.
+- Squad-number allocation exists, including uniqueness and history. A kit shop, orders and number-to-order linkage are still absent (FR-05).
+- Residual same-club checks remain on some invitation, guardian and fee paths. Membership packages can already attach two children under one parent to different clubs; broader multi-club parent journeys are still FR-13.
+- Mock payments must stay limited to explicit development/test mode and must not render in production builds.
+- Public TiDI pages should show visitor-facing copy only. Contact delivery, store checkout and some programme details remain unpublished.
 
 ## Verification and limitations
 
@@ -292,3 +334,5 @@ Attempted checks:
 - `npm.cmd run build` - could not run: local `vite` executable unavailable.
 
 The initial `npm` invocations were blocked by PowerShell script execution policy; reruns used npm.cmd. No dependencies were installed, database changed, real payment made or application source edited. Mobile lint/tests were not run because new mobile work is outside the quoted scope and mobile implementation was not changed. No production configuration, app walkthrough, end-to-end acceptance, live payment-provider integration or exhaustive security audit was performed. Deployment readiness remains unverified.
+
+The 26 December 2026 update is based on the Phase 1 code and migrations now merged on `tidi`, plus the public-site hygiene work that removes internal TODO notes from visitor pages. It does not replace user-acceptance testing, live payment-provider checks or a production security review.
