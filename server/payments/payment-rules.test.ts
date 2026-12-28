@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  buildDirectPaymentIntentParams,
+  buildStripeRefundParams,
   calculateCommission,
   calculateMockPaymentOutcome,
   calculateRefundLedger,
@@ -8,6 +10,58 @@ import {
   paymentIntentWebhookOutcome,
   shouldFinalizePayment,
 } from "./payment-rules.ts";
+
+test("direct-charge intent sends the TeamHub fee without destination transfers", () => {
+  const params = buildDirectPaymentIntentParams({
+    amount: 3_500,
+    currency: "gbp",
+    customerId: "cus_connected",
+    receiptEmail: "parent@example.test",
+    saveForLater: true,
+    platformFeeAmount: 140,
+    description: "Season fee · Club",
+    metadata: { paymentRecordId: "pay_test", clubId: "club_test" },
+  });
+  assert.equal(params.amount, 3_500);
+  assert.equal(params.application_fee_amount, 140);
+  assert.equal(params.customer, "cus_connected");
+  assert.equal(params.setup_future_usage, "off_session");
+  assert.equal("transfer_data" in params, false);
+});
+
+test("direct-charge PaymentIntents omit application fees when commission is zero", () => {
+  const params = buildDirectPaymentIntentParams({
+    amount: 3_500,
+    currency: "gbp",
+    saveForLater: false,
+    platformFeeAmount: 0,
+    description: "Season fee · Club",
+    metadata: { paymentRecordId: "pay_test" },
+  });
+  assert.equal("application_fee_amount" in params, false);
+  assert.equal("customer" in params, false);
+  assert.equal("setup_future_usage" in params, false);
+});
+
+test("direct and legacy destination refunds use their matching Stripe transfer behavior", () => {
+  const direct = buildStripeRefundParams({
+    chargeType: "direct",
+    paymentIntentId: "pi_direct",
+    amount: 1_000,
+    requestId: "refund_direct",
+  });
+  assert.equal(direct.refund_application_fee, true);
+  assert.equal("reverse_transfer" in direct, false);
+
+  const destination = buildStripeRefundParams({
+    chargeType: "destination",
+    paymentIntentId: "pi_destination",
+    amount: 1_000,
+    requestId: "refund_destination",
+  });
+  assert.equal(destination.refund_application_fee, true);
+  assert.equal(destination.reverse_transfer, true);
+});
 
 test("splits fee amounts using integer minor units and allows a zero commission", () => {
   assert.deepEqual(calculateCommission(10_000, 500), {

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_BASE_URL } from '@/lib/config';
 import { apiRequest } from '@/lib/queryClient';
 import { useUser } from '@/context/UserContext';
-import { StripeProvider, useStripe } from '@stripe/stripe-react-native';
+import { StripeProvider, initStripe, useStripe } from '@stripe/stripe-react-native';
 
 type AssignmentRow = {
   id: string;
@@ -140,11 +140,21 @@ function MyFeeAssignmentsContent({ paymentConfig }: { paymentConfig?: StripePaym
       const data = await response.json();
       if (!response.ok || !data.success) throw new Error(data.error || 'Could not start the payment.');
 
+      await initStripe({
+        publishableKey: data.publishableKey || paymentConfig.publishableKey || '',
+        stripeAccountId: data.stripeAccountId,
+        merchantIdentifier: paymentConfig.applePayMerchantId || undefined,
+        urlScheme: 'teamhub',
+      });
       const initialized = await initPaymentSheet({
-        merchantDisplayName: 'TeamHub',
+        merchantDisplayName: data.merchantDisplayName || 'Club',
         paymentIntentClientSecret: data.paymentIntentClientSecret,
-        customerId: data.customerId,
-        customerEphemeralKeySecret: data.customerEphemeralKeySecret,
+        ...(data.customerId && data.customerEphemeralKeySecret
+          ? {
+              customerId: data.customerId,
+              customerEphemeralKeySecret: data.customerEphemeralKeySecret,
+            }
+          : {}),
         ...(Platform.OS === 'ios' && paymentConfig.applePayMerchantId
           ? { applePay: { merchantCountryCode: 'GB' } }
           : {}),
@@ -212,9 +222,9 @@ function MyFeeAssignmentsContent({ paymentConfig }: { paymentConfig?: StripePaym
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>My fees</Text>
       <Text style={styles.summary}>Next fee total: {money(dueTotal)}</Text>
-      <Text style={styles.caption}>Stripe securely handles card and wallet details. TeamHub does not store card or bank details{paymentConfig?.mode && paymentConfig.mode !== 'disabled' ? ` · ${paymentConfig.mode} mode` : ''}.</Text>
+      <Text style={styles.caption}>Payments go directly to the club’s Stripe account, and the club covers Stripe processing fees. TeamHub does not store card or bank details{paymentConfig?.mode && paymentConfig.mode !== 'disabled' ? ` · ${paymentConfig.mode} mode` : ''}.</Text>
       {paymentConfig?.enabled && <TouchableOpacity style={styles.saveToggle} onPress={() => setSaveCardForLater((current) => !current)} accessibilityRole="checkbox" accessibilityState={{ checked: saveCardForLater }}>
-        <Text style={styles.secondaryText}>Save card securely with Stripe for future payments: {saveCardForLater ? 'On' : 'Off'}</Text>
+        <Text style={styles.secondaryText}>Save card with this club’s Stripe account for future payments: {saveCardForLater ? 'On' : 'Off'}</Text>
       </TouchableOpacity>}
       {feesQuery.isLoading ? <Text style={styles.muted}>Loading fee schedule…</Text> : feesQuery.isError ? <Text style={styles.error}>{feesQuery.error.message}</Text> : rows.length === 0 ? <Text style={styles.empty}>No fee payments are due.</Text> : rows.map((row) => {
         const remaining = Math.max(0, Number(row.amountDue || 0) - Number(row.amountPaid || 0));
