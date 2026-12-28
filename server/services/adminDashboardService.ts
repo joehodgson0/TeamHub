@@ -294,7 +294,9 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       teamId: player.teamId,
       teamName: teamName(scope, player.teamId),
       outstandingCount: records.outstandingByPlayer.get(player.id) || 0,
-      href: `/policies?playerId=${encodeURIComponent(player.id)}&clubId=${encodeURIComponent(scope.clubId)}`,
+      href: isClubStaff(scope.actor, scope.clubId)
+        ? `/policies?playerId=${encodeURIComponent(player.id)}&clubId=${encodeURIComponent(scope.clubId)}`
+        : `/registration/${player.id}`,
     }));
 
   const squadQueue = pendingSquad.map((row) => ({

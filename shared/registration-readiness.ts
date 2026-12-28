@@ -46,6 +46,17 @@ export function isRegistrationFormComplete(player: RegistrationFormPlayer): bool
   return contacts.some((contact) => filled(contact.firstName) && filled(contact.lastName) && filled(contact.mobilePhone));
 }
 
+export const REGISTRATION_MISSING_LABELS: Record<RegistrationReadinessResult["missing"][number], string> = {
+  forms: "Complete player, emergency and medical forms",
+  required_consent: "Accept required club policies",
+  payment_schedule: "Choose a membership package or fee schedule",
+  initial_payment: "Pay the initial fee or ask the club for a waiver",
+};
+
+export function registrationMissingLabel(key: string): string {
+  return REGISTRATION_MISSING_LABELS[key as RegistrationReadinessResult["missing"][number]] || key;
+}
+
 export function evaluateRegistrationReadiness(input: RegistrationReadinessInput): RegistrationReadinessResult {
   const forms = isRegistrationFormComplete(input.player);
   const accepted = new Set(input.acceptedRequiredPolicyIds);

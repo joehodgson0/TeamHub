@@ -5,6 +5,7 @@ import {
   paymentWaiverRequestSchema,
   publishClubPolicyVersionSchema,
   registrationDraftSchema,
+  startPlayerRegistrationSchema,
   trialExpirySettingsSchema,
 } from "@shared/schema";
 import { RegistrationError } from "./services/registrationErrors";
@@ -18,6 +19,7 @@ import {
   publishClubPolicyVersion,
 } from "./services/consentService";
 import {
+  getClubRegistrationReadiness,
   getParentRegistrationDashboard,
   getRegistrationForActor,
   getTeamRegistrationReadiness,
@@ -58,12 +60,16 @@ export function registerRegistrationRoutes(app: Express) {
   app.post("/api/registrations", async (req: any, res) => {
     const userId = actorId(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = startPlayerRegistrationSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid registration" });
+    }
     try {
       const result = await startPlayerRegistration({
         parentUserId: userId,
-        name: String(req.body?.name || ""),
-        dateOfBirth: new Date(req.body?.dateOfBirth),
-        teamCode: String(req.body?.teamCode || ""),
+        name: parsed.data.name,
+        dateOfBirth: parsed.data.dateOfBirth,
+        teamCode: parsed.data.teamCode,
       });
       res.status(201).json({ success: true, ...result });
     } catch (error) {
@@ -125,6 +131,16 @@ export function registerRegistrationRoutes(app: Express) {
         reason: parsed.data.reason,
       });
       res.json({ success: true, waiver });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get("/api/clubs/:clubId/registrations", async (req: any, res) => {
+    const userId = actorId(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    try {
+      res.json({ success: true, registrations: await getClubRegistrationReadiness(req.params.clubId, userId) });
     } catch (error) {
       sendError(res, error);
     }

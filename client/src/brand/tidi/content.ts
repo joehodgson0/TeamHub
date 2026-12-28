@@ -14,8 +14,6 @@ export interface ProgrammeContent {
   hero?: string;
   points: string[];
   sections: Array<{ heading: string; body?: string; points?: ProgrammePoint[] }>;
-  /** Shown when the live Squarespace URL currently 404s and full copy was not available. */
-  todo?: string;
 }
 
 export const companyLegal = {
@@ -38,9 +36,6 @@ export const marqueeItems = [
   "TOTAL Development",
 ];
 
-const placeholder = (slug: string) =>
-  `The ${slug} page returns 404 on the current Squarespace site. The introduction is taken from the TiDI home page. Replace this copy when TiDI supplies the full programme page.`;
-
 export const programmes: ProgrammeContent[] = [
   {
     slug: "tidi-clinic",
@@ -49,9 +44,21 @@ export const programmes: ProgrammeContent[] = [
     kicker: "Individual development",
     lead: "1:1 and small group sessions that work on specific individual development needs.",
     crest: "/crests/clinic.webp",
-    points: [],
-    sections: [],
-    todo: placeholder("/tidi-clinic"),
+    points: [
+      "Focused 1:1 and small-group coaching",
+      "Sessions built around individual development needs",
+      "Technique, confidence and decision-making",
+    ],
+    sections: [
+      {
+        heading: "Personal attention. Purposeful progress.",
+        body: "TIDI Clinic gives players dedicated coaching time to work on the details that matter most to their game. Sessions stay small so coaches can observe closely, give precise feedback and set the next challenge.",
+      },
+      {
+        heading: "Coming soon",
+        body: "Clinic dates and booking details will be published on this page. Register your interest or contact the academy and we will share the latest information as soon as it is available.",
+      },
+    ],
   },
   {
     slug: "tidi-soccer-school",
@@ -65,8 +72,16 @@ export const programmes: ProgrammeContent[] = [
       "Ball control and coordination",
       "Teamwork and confidence",
     ],
-    sections: [],
-    todo: placeholder("/tidi-soccer-school"),
+    sections: [
+      {
+        heading: "A first step into the TIDI way.",
+        body: "Soccer School is designed for younger players who are discovering the game. Sessions keep football enjoyable while building movement, ball familiarity, listening skills and the confidence to try new things.",
+      },
+      {
+        heading: "Coming soon",
+        body: "Full Soccer School times, venues and joining details will be published here. Register your interest to hear when places open.",
+      },
+    ],
   },
   {
     slug: "tidi-fitness",
@@ -126,8 +141,16 @@ export const programmes: ProgrammeContent[] = [
       "Scanning and spatial awareness",
       "Fast transitions and tactical decisions",
     ],
-    sections: [],
-    todo: placeholder("/tidi-futsal"),
+    sections: [
+      {
+        heading: "Football for tight spaces.",
+        body: "TIDI Futsal develops the speed of thought and quality of touch that players need when time and space disappear. Small-sided games reward scanning, combination play and brave decisions under pressure.",
+      },
+      {
+        heading: "Coming soon",
+        body: "Futsal session details and booking information will be published on this page. Register your interest or contact the academy for the latest programme news.",
+      },
+    ],
   },
   {
     slug: "tidi-technical",
@@ -203,15 +226,6 @@ export const storeProducts = [
     image: "/photos/awards.webp",
     body: "TIDI Sports Academy’s third Annual Awards Ceremony at Tudor Barn, Well Hall Pleasance, Well Hall Rd, London SE9 6SZ. The night includes a 3 course meal, the awards ceremony, party and live music, special prizes and raffles. Each ticket is sold separately. Players must be in attendance with an adult.",
   },
-];
-
-export const contactServices = [
-  "General enquiry",
-  "TIDI Fitness",
-  "TIDI Futsal",
-  "TIDI Girls Academy",
-  "TIDI Soccer School",
-  "TIDI Technical",
 ];
 
 export function programmeBySlug(slug: string) {

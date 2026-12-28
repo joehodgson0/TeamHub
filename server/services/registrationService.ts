@@ -6,14 +6,22 @@ import {
   clubs,
   feeAssignments,
   feeEnrollments,
+  membershipPaymentScheduleItems,
+  membershipSubscriptions,
   paymentWaivers,
   playerGuardians,
   playerRegistrations,
   players,
   teams,
   users,
+  type FeeAssignment,
+  type MembershipPaymentScheduleItem,
+  type MembershipSubscription,
 } from "@shared/schema";
 import { evaluateRegistrationReadiness, isRegistrationFormComplete } from "@shared/registration-readiness";
+import { unifyRegistrationPaymentState } from "@shared/registration-payment";
+import { isCurrentMembershipStatus } from "@shared/membership-package-rules";
+import { splitPlayerName } from "@shared/player-name";
 import { canManageClub, canPromoteTeam } from "./clubAccess";
 import { getRequiredConsentState } from "./consentService";
 import { RegistrationError } from "./registrationErrors";
@@ -79,16 +87,17 @@ export async function startPlayerRegistration(params: {
   }
 
   const startedAt = new Date();
+  const named = splitPlayerName(params.name);
   const [player] = await db.insert(players).values({
     id: `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
-    name: params.name.trim().replace(/\s+/g, " "),
+    name: named.name,
     dateOfBirth: params.dateOfBirth,
     teamId: team.id,
     parentId: parent.id,
     attendance: 0,
     totalEvents: 0,
-    firstName: params.name.trim().split(" ")[0],
-    lastName: params.name.trim().split(" ").slice(1).join(" ") || params.name.trim().split(" ")[0],
+    firstName: named.firstName,
+    lastName: named.lastName,
   }).returning();
   await db.insert(playerGuardians).values({ playerId: player.id, userId: parent.id }).onConflictDoNothing();
   await storage.updateTeam(team.id, {
@@ -153,7 +162,6 @@ async function paymentState(playerId: string) {
     eq(feeEnrollments.status, "active"),
   ));
   const assignments = await db.select().from(feeAssignments).where(eq(feeAssignments.playerId, playerId));
-  const hasPaymentSchedule = enrollments.length > 0 || assignments.length > 0;
   const ordered = [...assignments].sort((left, right) => {
     const leftInstallment = left.installmentNumber ?? Number.MAX_SAFE_INTEGER;
     const rightInstallment = right.installmentNumber ?? Number.MAX_SAFE_INTEGER;
@@ -161,9 +169,31 @@ async function paymentState(playerId: string) {
     return left.createdAt.getTime() - right.createdAt.getTime();
   });
   const initial = ordered[0];
-  const initialPaymentPaid = Boolean(initial && (initial.status === "paid" || initial.amountPaid >= initial.amountDue));
+  const legacyHasSchedule = enrollments.length > 0 || assignments.length > 0;
+  const legacyInitialPaid = Boolean(initial && (initial.status === "paid" || initial.amountPaid >= initial.amountDue));
+  const legacyPendingBalancePence = (assignments as FeeAssignment[])
+    .filter((assignment) => assignment.status !== "paid" && assignment.status !== "cancelled")
+    .reduce((sum, assignment) => sum + Math.max(0, assignment.amountDue - assignment.amountPaid), 0);
+
+  const subscriptions: MembershipSubscription[] = await db.select().from(membershipSubscriptions).where(eq(membershipSubscriptions.playerId, playerId));
+  const current = subscriptions.find((row) => isCurrentMembershipStatus(row.status)) || null;
+  const membershipSchedule = current
+    ? await db.select().from(membershipPaymentScheduleItems).where(eq(membershipPaymentScheduleItems.subscriptionId, current.id))
+    : [];
+  const unified = unifyRegistrationPaymentState({
+    membership: current ? { title: current.purchasedTitle, schedule: membershipSchedule } : null,
+    legacyHasSchedule,
+    legacyInitialPaid,
+    legacyPendingBalancePence,
+  });
   const [waiver] = await db.select().from(paymentWaivers).where(eq(paymentWaivers.playerId, playerId)).limit(1);
-  return { hasPaymentSchedule, initialPaymentPaid, waiver: waiver || null, assignments };
+  return {
+    ...unified,
+    waiver: waiver || null,
+    assignments,
+    membershipSchedule,
+    membershipStatus: current?.status || null,
+  };
 }
 
 export async function getRegistrationReadiness(playerId: string) {
@@ -195,6 +225,20 @@ export async function getRegistrationReadiness(playerId: string) {
     waiver: payments.waiver,
     promotedBy: registration.promotedBy,
     promotedAt: registration.promotedAt,
+    payment: {
+      source: payments.source,
+      packageTitle: payments.packageTitle,
+      pendingBalancePence: payments.pendingBalancePence,
+      membershipStatus: payments.membershipStatus,
+      schedule: (payments.membershipSchedule as MembershipPaymentScheduleItem[]).map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        description: item.description,
+        amountPence: item.amountPence,
+        dueDate: item.dueDate,
+        status: item.status,
+      })),
+    },
   };
 }
 
@@ -271,6 +315,27 @@ export async function updateClubTrialExpiry(params: {
   const [club] = await db.update(clubs).set({ trialExpiryDays: params.trialExpiryDays }).where(eq(clubs.id, params.clubId)).returning();
   if (!club) throw new RegistrationError("Club not found", 404);
   return club;
+}
+
+export async function getClubRegistrationReadiness(clubId: string, actorUserId: string) {
+  if (!(await canManageClub(actorUserId, clubId))) {
+    throw new RegistrationError("Only club managers can view club-wide registration readiness", 403);
+  }
+  const clubTeams = await storage.getTeamsByClubId(clubId);
+  const rows = [];
+  for (const team of clubTeams) {
+    const teamPlayers = await storage.getPlayersByTeamId(team.id);
+    for (const player of teamPlayers) {
+      rows.push({
+        ...(await getRegistrationReadiness(player.id)),
+        playerId: player.id,
+        playerName: player.name,
+        teamId: team.id,
+        teamName: team.name,
+      });
+    }
+  }
+  return rows;
 }
 
 export async function getTeamRegistrationReadiness(teamId: string, actorUserId: string) {

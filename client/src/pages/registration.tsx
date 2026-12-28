@@ -10,8 +10,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { formatPenceAsGbp } from "@/lib/money";
+import { registrationMissingLabel } from "@shared/registration-readiness";
+import MembershipReadinessPanel from "@/components/registration/membership-readiness-panel";
 
 type PlayerRecord = Record<string, any>;
+
+function nextStepHref(playerId: string, missing: string[] | undefined): { href: string; label: string } {
+  if (missing?.includes("forms")) return { href: "#registration-forms", label: "Complete player details" };
+  if (missing?.includes("required_consent")) return { href: "#registration-consent", label: "Review club policies" };
+  if (missing?.includes("payment_schedule") || missing?.includes("initial_payment")) {
+    return { href: "#registration-membership", label: "Choose a membership package" };
+  }
+  return { href: `/memberships?playerId=${encodeURIComponent(playerId)}`, label: "Review membership" };
+}
 
 export default function RegistrationPage() {
   const [, params] = useRoute("/registration/:playerId");
@@ -112,6 +124,9 @@ export default function RegistrationPage() {
   const readiness = registrationQuery.data?.readiness;
   const policies = policiesQuery.data?.policies ?? [];
   const responses = consentQuery.data?.responses ?? [];
+  const trialExpiresAt = readiness?.trialExpiresAt || registrationQuery.data?.registration?.trialExpiresAt;
+  const nextStep = nextStepHref(playerId, readiness?.missing);
+  const canPromote = Boolean(readiness?.ready);
   const promote = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("POST", `/api/registrations/${playerId}/promote`, {});
@@ -136,7 +151,9 @@ export default function RegistrationPage() {
   });
 
   const latestResponse = (policyId: string, version: number) =>
-    responses.find((entry: any) => entry.policyId === policyId && entry.version === version);
+    responses
+      .filter((entry: any) => entry.policyId === policyId && entry.version === version)
+      .sort((left: any, right: any) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())[0];
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -152,6 +169,11 @@ export default function RegistrationPage() {
         <div>
           <h1 className="text-2xl font-bold">Register {player.name}</h1>
           <p className="text-muted-foreground">Save progress at any time. Trialists can attend training while registration is completed.</p>
+          {trialExpiresAt && (
+            <p className="text-sm mt-1" data-testid="trial-expiry-date">
+              Trial expires on {new Date(trialExpiresAt).toLocaleDateString("en-GB")}
+            </p>
+          )}
         </div>
         <Badge>{registrationQuery.data?.registration?.membershipStatus === "full_member" ? "Full member" : "Trialist"}</Badge>
       </div>
@@ -161,12 +183,24 @@ export default function RegistrationPage() {
         <CardContent className="space-y-2 text-sm">
           <p>Forms: {readiness?.checks?.forms ? "complete" : "outstanding"}</p>
           <p>Required policies: {readiness?.checks?.requiredConsent ? "accepted" : "outstanding"}</p>
-          <p>Payment schedule: {readiness?.checks?.paymentSchedule ? "set up" : "outstanding"}</p>
-          <p>Initial payment or waiver: {readiness?.checks?.initialPaymentOrWaiver ? "satisfied" : "outstanding"}</p>
-          {Array.isArray(readiness?.missing) && readiness.missing.length > 0 && (
-            <p data-testid="registration-missing-checks">Missing: {readiness.missing.join(", ")}</p>
+          <p>
+            Payment schedule: {readiness?.checks?.paymentSchedule
+              ? (readiness?.payment?.packageTitle ? `${readiness.payment.packageTitle} confirmed` : "set up")
+              : "outstanding"}
+          </p>
+          <p>
+            Initial payment or waiver: {readiness?.checks?.initialPaymentOrWaiver
+              ? "satisfied"
+              : `outstanding${typeof readiness?.payment?.pendingBalancePence === "number" ? ` · pending ${formatPenceAsGbp(readiness.payment.pendingBalancePence)}` : ""}`}
+          </p>
+          {readiness?.missing?.length > 0 && (
+            <ul className="list-disc pl-5 text-muted-foreground" data-testid="registration-missing-checks">
+              {readiness.missing.map((item: string) => <li key={item}>{registrationMissingLabel(item)}</li>)}
+            </ul>
           )}
-          <Button asChild variant="outline" size="sm"><Link href="/fees">Open fees</Link></Button>
+          <Button asChild variant="outline" size="sm">
+            <a href={nextStep.href}>{nextStep.label}</a>
+          </Button>
           {isStaff && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
             <div className="space-y-3 pt-2" data-testid="staff-registration-actions">
               {(isClubManager || isAdmin) && (
@@ -182,7 +216,11 @@ export default function RegistrationPage() {
                   </Button>
                 </div>
               )}
-              <Button onClick={() => promote.mutate()} disabled={promote.isPending} data-testid="button-promote-trialist">
+              <Button
+                onClick={() => promote.mutate()}
+                disabled={promote.isPending || !canPromote}
+                data-testid="button-promote-trialist"
+              >
                 Promote to full member
               </Button>
             </div>
@@ -190,7 +228,7 @@ export default function RegistrationPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="registration-forms">
         <CardHeader><CardTitle>Player, emergency and medical details</CardTitle></CardHeader>
         <CardContent>
           <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>
@@ -213,11 +251,12 @@ export default function RegistrationPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id="registration-consent">
         <CardHeader><CardTitle>Club policies and consent</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           {policies.length === 0 ? <p className="text-sm text-muted-foreground">This club has not published policies yet.</p> : policies.map((policy: any) => {
             const latest = latestResponse(policy.id, policy.currentVersion);
+            const alreadyAccepted = latest?.response === "accepted";
             return (
               <div key={policy.id} className="rounded-lg border p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -227,9 +266,22 @@ export default function RegistrationPage() {
                 <Textarea readOnly value={policy.currentBody} />
                 <p className="text-sm text-muted-foreground">Latest response: {latest ? `${latest.response} by guardian` : "none for this version"}</p>
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => respond.mutate({ policyId: policy.id, response: "accepted" })}>Accept</Button>
+                  <Button
+                    size="sm"
+                    disabled={alreadyAccepted || respond.isPending}
+                    onClick={() => respond.mutate({ policyId: policy.id, response: "accepted" })}
+                  >
+                    {alreadyAccepted ? "Accepted" : "Accept"}
+                  </Button>
                   {!policy.required && (
-                    <Button size="sm" variant="outline" onClick={() => respond.mutate({ policyId: policy.id, response: "declined" })}>Decline</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={latest?.response === "declined" || respond.isPending}
+                      onClick={() => respond.mutate({ policyId: policy.id, response: "declined" })}
+                    >
+                      {latest?.response === "declined" ? "Declined" : "Decline"}
+                    </Button>
                   )}
                 </div>
               </div>
@@ -237,6 +289,25 @@ export default function RegistrationPage() {
           })}
         </CardContent>
       </Card>
+
+      <div id="registration-membership">
+        {hasRole("parent") ? (
+          <MembershipReadinessPanel playerId={playerId} payment={readiness?.payment} />
+        ) : (
+          <Card>
+            <CardHeader><CardTitle>Payment schedule</CardTitle></CardHeader>
+            <CardContent className="text-sm space-y-2">
+              <p>{readiness?.payment?.packageTitle || "No membership package selected yet."}</p>
+              {(readiness?.payment?.schedule ?? []).map((item: any) => (
+                <p key={item.id}>{item.description}: {formatPenceAsGbp(item.amountPence)} · {item.status}</p>
+              ))}
+              {readiness?.payment?.source === "legacy_fees" && (
+                <Button asChild variant="outline" size="sm"><Link href="/fees">Open fees</Link></Button>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }

@@ -59,10 +59,7 @@ export function useAuth() {
 
   const switchActiveClub = async (clubId: string) => {
     await apiRequest("POST", "/api/auth/active-club", { clubId });
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user-session"] }),
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] }),
-    ]);
+    await queryClient.invalidateQueries();
   };
 
   const logout = async () => {

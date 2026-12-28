@@ -1,4 +1,5 @@
 import { FormEvent, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -71,7 +72,10 @@ const emptyPackageForm = {
   title: "",
   description: "",
   programme: "",
-  benefitsText: "squad_training:Squad training\nmatch_kit:Match kit",
+  benefits: [
+    { key: "squad_training", label: "Squad training" },
+    { key: "match_kit", label: "Match kit" },
+  ] as Benefit[],
   billingFrequency: "monthly" as PackageOffer["billingFrequency"],
   recurringPrice: "30.00",
   initialFee: "50.00",
@@ -80,21 +84,6 @@ const emptyPackageForm = {
   allowCancel: true,
   allowChange: true,
 };
-
-function parseBenefits(text: string): Benefit[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [key, ...rest] = line.split(":");
-      return { key: key.trim(), label: (rest.join(":") || key).trim() };
-    });
-}
-
-function benefitsToText(benefits: Benefit[]): string {
-  return benefits.map((benefit) => `${benefit.key}:${benefit.label}`).join("\n");
-}
 
 export default function MembershipsPage() {
   const { user, hasRole, isClubManager, isAdmin } = useAuth();
@@ -113,6 +102,8 @@ export default function MembershipsPage() {
   const [selectedPackageId, setSelectedPackageId] = useState("");
   const [selectedBoltOnIds, setSelectedBoltOnIds] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const search = useSearch();
+  const requestedPlayerId = new URLSearchParams(search).get("playerId") || "";
 
   const packagesQuery = useQuery<{ success: boolean; packages: PackageOffer[] }>({
     queryKey: ["/api/clubs", clubId, "membership-packages"],
@@ -122,7 +113,7 @@ export default function MembershipsPage() {
     queryKey: ["/api/clubs", clubId, "membership-bolt-ons"],
     enabled: Boolean(clubId && (canManage || isParent)),
   });
-  const subscriptionsQuery = useQuery<{ success: boolean; subscriptions: Array<{ id: string; playerId: string; purchasedTitle: string; status: string; purchasedRecurringPricePence: number }> }>({
+  const subscriptionsQuery = useQuery<{ success: boolean; subscriptions: Array<{ id: string; playerId: string; playerName?: string; purchasedTitle: string; status: string; purchasedRecurringPricePence: number }> }>({
     queryKey: ["/api/clubs", clubId, "membership-subscriptions"],
     enabled: Boolean(clubId && canManage),
   });
@@ -136,7 +127,7 @@ export default function MembershipsPage() {
   });
 
   const players = playersQuery.data?.players ?? [];
-  const playerId = selectedPlayerId || players[0]?.id || "";
+  const playerId = selectedPlayerId || requestedPlayerId || players[0]?.id || "";
   const offersQuery = useQuery<{ success: boolean; offers: { packages: PackageOffer[]; boltOns: BoltOnOffer[] } }>({
     queryKey: ["/api/players", playerId, "membership-offers"],
     enabled: Boolean(playerId && isParent),
@@ -173,7 +164,7 @@ export default function MembershipsPage() {
       title: packageForm.title,
       description: packageForm.description || null,
       programme: packageForm.programme || null,
-      benefits: parseBenefits(packageForm.benefitsText),
+      benefits: packageForm.benefits.filter((benefit) => benefit.key.trim() && benefit.label.trim()),
       billingFrequency: packageForm.billingFrequency,
       recurringPricePence,
       initialFeePence,
@@ -309,7 +300,7 @@ export default function MembershipsPage() {
       title: pkg.title,
       description: pkg.description || "",
       programme: pkg.programme || "",
-      benefitsText: benefitsToText(pkg.benefits),
+      benefits: pkg.benefits.length ? pkg.benefits : [{ key: "", label: "" }],
       billingFrequency: pkg.billingFrequency,
       recurringPrice: `${Math.trunc(pkg.recurringPricePence / 100)}.${String(pkg.recurringPricePence % 100).padStart(2, "0")}`,
       initialFee: `${Math.trunc(pkg.initialFeePence / 100)}.${String(pkg.initialFeePence % 100).padStart(2, "0")}`,
@@ -358,9 +349,78 @@ export default function MembershipsPage() {
                   <Label htmlFor="package-description">Description</Label>
                   <Textarea id="package-description" data-testid="input-package-description" value={packageForm.description} onChange={(e) => setPackageForm((current) => ({ ...current, description: e.target.value }))} />
                 </div>
-                <div className="md:col-span-2">
-                  <Label htmlFor="package-benefits">Benefits (one per line, key:label)</Label>
-                  <Textarea id="package-benefits" data-testid="input-package-benefits" value={packageForm.benefitsText} onChange={(e) => setPackageForm((current) => ({ ...current, benefitsText: e.target.value }))} />
+                <div className="md:col-span-2 space-y-2">
+                  <Label>Benefits</Label>
+                  {packageForm.benefits.map((benefit, index) => (
+                    <div key={`benefit-${index}`} className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
+                      <Input
+                        aria-label={`Benefit key ${index + 1}`}
+                        data-testid={`input-benefit-key-${index}`}
+                        placeholder="squad_training"
+                        value={benefit.key}
+                        onChange={(e) => setPackageForm((current) => ({
+                          ...current,
+                          benefits: current.benefits.map((item, itemIndex) => itemIndex === index ? { ...item, key: e.target.value } : item),
+                        }))}
+                      />
+                      <Input
+                        aria-label={`Benefit label ${index + 1}`}
+                        data-testid={`input-benefit-label-${index}`}
+                        placeholder="Squad training"
+                        value={benefit.label}
+                        onChange={(e) => setPackageForm((current) => ({
+                          ...current,
+                          benefits: current.benefits.map((item, itemIndex) => itemIndex === index ? { ...item, label: e.target.value } : item),
+                        }))}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setPackageForm((current) => ({
+                          ...current,
+                          benefits: current.benefits.filter((_, itemIndex) => itemIndex !== index),
+                        }))}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPackageForm((current) => ({
+                      ...current,
+                      benefits: [...current.benefits, { key: "", label: "" }],
+                    }))}
+                  >
+                    Add benefit
+                  </Button>
+                </div>
+                <div className="md:col-span-2 flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={packageForm.allowPause}
+                      data-testid="checkbox-allow-pause"
+                      onCheckedChange={(checked) => setPackageForm((current) => ({ ...current, allowPause: Boolean(checked) }))}
+                    />
+                    Allow pause
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={packageForm.allowCancel}
+                      data-testid="checkbox-allow-cancel"
+                      onCheckedChange={(checked) => setPackageForm((current) => ({ ...current, allowCancel: Boolean(checked) }))}
+                    />
+                    Allow cancel
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={packageForm.allowChange}
+                      data-testid="checkbox-allow-change"
+                      onCheckedChange={(checked) => setPackageForm((current) => ({ ...current, allowChange: Boolean(checked) }))}
+                    />
+                    Allow package change
+                  </label>
                 </div>
                 <div>
                   <Label htmlFor="package-frequency">Billing frequency</Label>
@@ -487,7 +547,7 @@ export default function MembershipsPage() {
             <CardContent className="space-y-2">
               {(subscriptionsQuery.data?.subscriptions ?? []).map((subscription) => (
                 <p key={subscription.id} className="text-sm">
-                  {subscription.purchasedTitle} · {subscription.status} · {formatPenceAsGbp(subscription.purchasedRecurringPricePence)}
+                  {subscription.playerName || "Player"} · {subscription.purchasedTitle} · {subscription.status} · {formatPenceAsGbp(subscription.purchasedRecurringPricePence)}
                 </p>
               ))}
               {(subscriptionsQuery.data?.subscriptions ?? []).length === 0 && (
@@ -588,7 +648,7 @@ export default function MembershipsPage() {
                   </p>
                   <p>Pending balance if confirmed: {formatPenceAsGbp(preview.pendingBalancePence)}</p>
                   <ul className="text-sm space-y-1" data-testid="preview-schedule">
-                    {preview.schedule.slice(0, 6).map((item, index) => (
+                    {preview.schedule.map((item, index) => (
                       <li key={`${item.description}-${index}`}>
                         {item.description}: {formatPenceAsGbp(item.amountPence)} due {new Date(item.dueDate).toLocaleDateString("en-GB")}
                       </li>
@@ -624,6 +684,13 @@ export default function MembershipsPage() {
                         Entitlements: {child.entitlements.join(", ") || "None"}
                       </p>
                       <p className="text-sm">Pending balance {formatPenceAsGbp(child.subscription.pendingBalancePence)}</p>
+                      <ul className="text-sm space-y-1" data-testid={`parent-schedule-${child.playerName}`}>
+                        {child.subscription.schedule.map((item) => (
+                          <li key={item.id}>
+                            {item.description}: {formatPenceAsGbp(item.amountPence)} due {new Date(item.dueDate).toLocaleDateString("en-GB")} · {item.status}
+                          </li>
+                        ))}
+                      </ul>
                       <div className="flex flex-wrap gap-2">
                         {child.subscription.purchasedAllowPause && child.subscription.status === "active" && (
                           <Button variant="outline" onClick={() => lifecycle.mutate(`/api/membership-subscriptions/${child.subscription!.id}/pause`)}>Pause</Button>

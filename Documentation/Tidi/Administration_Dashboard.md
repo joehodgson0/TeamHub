@@ -29,7 +29,7 @@ are counted from the same records shown in the work queues:
 Work-queue links open the matching record:
 
 - registration rows open `/registration/:playerId`
-- policy rows open `/policies` filtered to that player and club
+- policy rows open `/policies` filtered to that player and club for club managers; coaches open the player's registration record because `/policies` is club-manager only
 - fee rows open `/fees` with the assignment and player
 - event rows open `/events` focused on that event
 

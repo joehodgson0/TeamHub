@@ -10,13 +10,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { registrationMissingLabel } from "@shared/registration-readiness";
 
 export default function PoliciesPage() {
-  const { user } = useAuth();
+  const { user, isClubManager, isAdmin } = useAuth();
   const search = useSearch();
   const params = new URLSearchParams(search);
   const focusPlayerId = params.get("playerId") || "";
   const clubId = params.get("clubId") || user?.activeClubId || user?.clubId || "";
+  const canManage = isClubManager || isAdmin;
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [required, setRequired] = useState(true);
@@ -24,16 +26,16 @@ export default function PoliciesPage() {
   const [expiryDays, setExpiryDays] = useState("");
   const [versionDrafts, setVersionDrafts] = useState<Record<string, string>>({});
   const [waiverReasons, setWaiverReasons] = useState<Record<string, string>>({});
+  const [teamFilter, setTeamFilter] = useState("all");
 
-  const clubQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId], enabled: Boolean(clubId) });
-  const policiesQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId, "policies"], enabled: Boolean(clubId) });
-  const consentQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId, "consent"], enabled: Boolean(clubId) });
-  const teamsQuery = useQuery<any>({ queryKey: ["/api/teams/club", clubId], enabled: Boolean(clubId) });
+  const clubQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId], enabled: Boolean(clubId && canManage) });
+  const policiesQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId, "policies"], enabled: Boolean(clubId && canManage) });
+  const consentQuery = useQuery<any>({ queryKey: ["/api/clubs", clubId, "consent"], enabled: Boolean(clubId && canManage) });
+  const teamsQuery = useQuery<any>({ queryKey: ["/api/teams/club", clubId], enabled: Boolean(clubId && canManage) });
   const teams = teamsQuery.data?.teams ?? [];
-  const firstTeamId = teams[0]?.id;
   const readinessQuery = useQuery<any>({
-    queryKey: ["/api/teams", firstTeamId, "registrations"],
-    enabled: Boolean(firstTeamId),
+    queryKey: ["/api/clubs", clubId, "registrations"],
+    enabled: Boolean(clubId && canManage),
   });
 
   const createPolicy = useMutation({
@@ -79,13 +81,15 @@ export default function PoliciesPage() {
       return response.json();
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/teams", firstTeamId, "registrations"] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/clubs", clubId, "registrations"] });
     },
   });
 
   const policies = policiesQuery.data?.policies ?? [];
   const consentRows = consentQuery.data?.rows ?? [];
-  const readinessRows = readinessQuery.data?.registrations ?? [];
+  const readinessRows = (readinessQuery.data?.registrations ?? [])
+    .filter((row: any) => teamFilter === "all" || row.teamId === teamFilter)
+    .filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId);
   const currentExpiry = clubQuery.data?.club?.trialExpiryDays;
 
   const onCreate = (event: FormEvent) => {
@@ -96,6 +100,7 @@ export default function PoliciesPage() {
   const clubName = useMemo(() => clubQuery.data?.club?.name || "Club", [clubQuery.data]);
 
   if (!clubId) return <p>Join a club to manage policies.</p>;
+  if (!canManage) return <p role="alert">Only club managers can open policies and registration readiness.</p>;
 
   return (
     <div className="space-y-6" data-testid="policies-page">
@@ -154,13 +159,37 @@ export default function PoliciesPage() {
       <Card>
         <CardHeader><CardTitle>Registration readiness</CardTitle></CardHeader>
         <CardContent className="space-y-3">
-          {readinessRows.filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId).length === 0 ? <p className="text-sm text-muted-foreground">No players found for the first club team yet.</p> : readinessRows.filter((row: any) => !focusPlayerId || row.playerId === focusPlayerId).map((row: any) => (
+          <div className="max-w-sm">
+            <Label htmlFor="readiness-team">Team</Label>
+            <select
+              id="readiness-team"
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              data-testid="select-readiness-team"
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+            >
+              <option value="all">All club teams and trialists</option>
+              {teams.map((team: any) => (
+                <option key={team.id} value={team.id}>{team.name}</option>
+              ))}
+            </select>
+          </div>
+          {readinessRows.length === 0 ? <p className="text-sm text-muted-foreground">No players found for this club view yet.</p> : readinessRows.map((row: any) => (
             <div key={row.playerId} className={`rounded-lg border p-3 space-y-2 ${focusPlayerId === row.playerId ? "border-primary" : ""}`}>
               <div className="flex items-center justify-between">
-                <p className="font-medium">{row.playerName}</p>
+                <p className="font-medium">{row.playerName}{row.teamName ? ` · ${row.teamName}` : ""}</p>
                 <Badge variant="secondary">{row.membershipStatus}</Badge>
               </div>
-              <p className="text-sm text-muted-foreground">{row.membershipStatus === "full_member" ? "Full member" : row.ready ? "Ready for promotion" : `Missing: ${(row.missing || []).join(", ")}`}</p>
+              <p className="text-sm text-muted-foreground">
+                {row.membershipStatus === "full_member"
+                  ? "Full member"
+                  : row.ready
+                    ? "Ready for promotion"
+                    : `Missing: ${(row.missing || []).map((item: string) => registrationMissingLabel(item)).join("; ")}`}
+              </p>
+              {row.trialExpiresAt && (
+                <p className="text-sm">Trial expires on {new Date(row.trialExpiresAt).toLocaleDateString("en-GB")}</p>
+              )}
               {row.membershipStatus === "trialist" && (
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <Input

@@ -738,7 +738,9 @@ export async function listClubMembershipSubscriptions(params: { actorUserId: str
     .orderBy(desc(membershipSubscriptions.createdAt));
   const subscriptions = [];
   for (const row of rows) {
-    subscriptions.push(await loadSubscriptionView(row.id));
+    const view = await loadSubscriptionView(row.id);
+    const player = await storage.getPlayer(row.playerId);
+    subscriptions.push({ ...view, playerName: player?.name || "Player" });
   }
   return subscriptions;
 }

@@ -85,9 +85,14 @@ function StripePaymentForm({ payment, onComplete, onCancel }: {
   </form>;
 }
 
+const mockPaymentsAllowedInThisBuild = import.meta.env.DEV && !import.meta.env.PROD;
+
 function MyFees() {
   const mine = useQuery({ queryKey: ["/api/fees/mine"] });
-  const methodsQuery = useQuery({ queryKey: ["/api/payments/mock-methods"] });
+  const methodsQuery = useQuery({
+    queryKey: ["/api/payments/mock-methods"],
+    enabled: mockPaymentsAllowedInThisBuild,
+  });
   const paymentConfigQuery = useQuery({ queryKey: ["/api/payments/config"] });
   const [newMethodLabel, setNewMethodLabel] = useState("");
   const [methodType, setMethodType] = useState("card");
@@ -116,7 +121,7 @@ function MyFees() {
     })),
   ];
   const methods = listFrom(methodsQuery.data, ["methods", "mockMethods", "items"]);
-  const mockEnabled = (methodsQuery.data as AnyRecord | undefined)?.enabled === true;
+  const mockEnabled = mockPaymentsAllowedInThisBuild && (methodsQuery.data as AnyRecord | undefined)?.enabled === true;
   const paymentConfig = paymentConfigQuery.data as AnyRecord | undefined;
   const stripePromise = useMemo(
     () => paymentConfig?.publishableKey ? loadStripe(paymentConfig.publishableKey) : null,
@@ -207,14 +212,14 @@ function MyFees() {
         const due = Math.max(0, Number(assignment.amountDue || 0) - Number(assignment.amountPaid || 0));
         return <div key={assignment.id} className="flex flex-col gap-4 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
           <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{fee.name || assignment.feeName || assignment.name || "Club fee"}</h3><Badge className={`border-0 capitalize ${statusTone(assignment.status)}`}>{assignment.status || "due"}</Badge></div><p className="mt-1 text-sm text-muted-foreground">{assignment.player?.name || assignment.payer?.name || assignment.playerName || ""}{assignment.dueDate ? ` · Due ${dueDateLabel(assignment.dueDate)}` : ""}</p><p className="mt-2 text-sm"><span className="font-semibold">{cash(assignment.amountPaid)}</span><span className="text-muted-foreground"> paid of {cash(assignment.amountDue)}</span></p></div>
-          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span>{paymentConfig?.enabled && <Button size="sm" disabled={stripeIntentMutation.isPending} onClick={() => stripeIntentMutation.mutate(assignment)}>{stripeIntentMutation.isPending ? "Opening…" : "Pay securely"}</Button>}{mockEnabled && <Button size="sm" variant="outline" disabled={paymentMutation.isPending} onClick={() => openCheckout(assignment)}>Test simulation</Button>}</div>}
+          {due > 0 && <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-sm font-semibold">Due {cash(due)}</span>{paymentConfig?.enabled && <Button size="sm" disabled={stripeIntentMutation.isPending} onClick={() => stripeIntentMutation.mutate(assignment)}>{stripeIntentMutation.isPending ? "Opening…" : "Pay securely"}</Button>}{import.meta.env.DEV && mockEnabled && <Button size="sm" variant="outline" disabled={paymentMutation.isPending} onClick={() => openCheckout(assignment)}>Test simulation</Button>}</div>}
         </div>;
       })}
       {paymentMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">Test payment could not be recorded: {paymentMutation.error.message}</p>}
       {stripeIntentMutation.isError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{stripeIntentMutation.error.message}</p>}
       {!paymentConfig?.enabled && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">{paymentConfig?.message || "Stripe checkout is not enabled in this environment."}</p>}
     </CardContent></Card>
-      {mockEnabled && <Card><CardHeader><CardTitle className="text-lg">Test payment simulator</CardTitle><CardDescription>For development/testing only. These success and failure controls do not charge a card and never collect card or bank details.</CardDescription></CardHeader><CardContent className="space-y-4">
+      {import.meta.env.DEV && mockEnabled && <Card><CardHeader><CardTitle className="text-lg">Test payment simulator</CardTitle><CardDescription>For development/testing only. These success and failure controls do not charge a card and never collect card or bank details.</CardDescription></CardHeader><CardContent className="space-y-4">
       {methodsQuery.isLoading ? <div className="h-10 animate-pulse rounded bg-muted" /> : methodsQuery.isError ? <ErrorPanel retry={() => methodsQuery.refetch()} /> : methods.length === 0 ? <p className="text-sm text-muted-foreground">No test methods added yet.</p> : <div className="space-y-2">{methods.map((method) => <div key={method.id} className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2"><span className="text-sm font-medium">{method.label || method.name || "Mock method"}</span><Button size="sm" variant="ghost" disabled={removeMethodMutation.isPending} onClick={() => removeMethodMutation.mutate(method.id)}>Remove</Button></div>)}</div>}
       <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (newMethodLabel.trim()) addMethodMutation.mutate(); }}>
         <Label htmlFor="mock-method-label" className="sr-only">Test method label</Label>

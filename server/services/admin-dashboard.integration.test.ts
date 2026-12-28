@@ -483,6 +483,11 @@ test("work-queue links carry the exact registration, policy, fee, and event reco
   assert.ok(policy);
   assert.equal(policy.href, `/policies?playerId=${encodeURIComponent(fixture.trialistA)}&clubId=${encodeURIComponent(fixture.clubA)}`);
 
+  const coachDashboard = await getAdminDashboard({ actorUserId: fixture.coachA, clubId: fixture.clubA });
+  const coachPolicy = coachDashboard.queues.policies.find((row) => row.playerId === fixture.trialistA);
+  assert.ok(coachPolicy);
+  assert.equal(coachPolicy.href, `/registration/${fixture.trialistA}`);
+
   const fee = dashboard.queues.fees.find((row) => row.assignmentId === fixture.feeAssignmentA);
   assert.ok(fee);
   assert.equal(
