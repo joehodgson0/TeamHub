@@ -16,6 +16,7 @@ const {
   releaseSquadNumber,
   requestSquadNumber,
   reserveSquadNumber,
+  assignReservedSquadNumber,
 } = await import("./squadNumberService.ts");
 const { getCurrentSeason } = await import("@shared/season");
 
@@ -353,6 +354,72 @@ test("a coach from another team cannot reserve or approve numbers for this team"
     }).catch((caught) => caught);
     assert.equal(approveError.statusCode, 403);
   }
+});
+
+test("a taken number and a child who already has an allocation return distinct errors", async () => {
+  const suffix = randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
+  const team = await db.select().from(teams).where(eq(teams.id, fixture.teamA)).limit(1);
+  const teamCode = team[0]?.code;
+  assert.ok(teamCode);
+  const parentF = `user_${randomUUID()}`;
+  await insertUser(parentF, `parent-f-${parentF}@example.test`, ["parent"], fixture.clubA);
+  const childF = await startPlayerRegistration({
+    parentUserId: parentF,
+    name: `Frankie ${suffix}`,
+    dateOfBirth: new Date("2016-05-05"),
+    teamCode,
+  });
+  const taken = await requestSquadNumber({
+    actorUserId: parentF,
+    playerId: childF.player.id,
+    number: 7,
+    season,
+  }).catch((caught) => caught);
+  assert.equal(taken.statusCode, 409);
+  assert.match(String(taken.message), /already taken/i);
+
+  const reserved = await reserveSquadNumber({
+    actorUserId: fixture.coachA,
+    teamId: fixture.teamA,
+    number: 14,
+    season,
+  });
+  const assigned = await assignReservedSquadNumber({
+    actorUserId: fixture.coachA,
+    allocationId: reserved.id,
+    playerId: fixture.childA,
+  }).catch((caught) => caught);
+  assert.equal(assigned.statusCode, 409);
+  assert.match(String(assigned.message), /already has an active/i);
+});
+
+test("staff can attach a child to a reserved squad number", async () => {
+  const suffix = randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
+  const team = await db.select().from(teams).where(eq(teams.id, fixture.teamA)).limit(1);
+  const teamCode = team[0]?.code;
+  assert.ok(teamCode);
+  const parentE = `user_${randomUUID()}`;
+  await insertUser(parentE, `parent-e-${parentE}@example.test`, ["parent"], fixture.clubA);
+  const childE = await startPlayerRegistration({
+    parentUserId: parentE,
+    name: `Eden ${suffix}`,
+    dateOfBirth: new Date("2016-03-03"),
+    teamCode,
+  });
+  const reserved = await reserveSquadNumber({
+    actorUserId: fixture.coachA,
+    teamId: fixture.teamA,
+    number: 18,
+    season,
+  });
+  const assigned = await assignReservedSquadNumber({
+    actorUserId: fixture.coachA,
+    allocationId: reserved.id,
+    playerId: childE.player.id,
+  });
+  assert.equal(assigned.playerId, childE.player.id);
+  assert.equal(assigned.status, "reserved");
+  assert.equal(assigned.number, 18);
 });
 
 test("a club manager from another club cannot manage this club's squad numbers", async () => {

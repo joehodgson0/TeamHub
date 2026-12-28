@@ -26,8 +26,17 @@ are counted from the same records shown in the work queues:
 - upcoming club and team events in the selected season
 - fee amounts in integer pence
 
-Work-queue links open the existing registration, policy, squad-number, calendar,
-and fees screens.
+Work-queue links open the matching record:
+
+- registration rows open `/registration/:playerId`
+- policy rows open `/policies` filtered to that player and club for club managers; coaches open the player's registration record because `/policies` is club-manager only
+- fee rows open `/fees` with the assignment and player
+- event rows open `/events` focused on that event
+
+Finance staff land on `/administration` and see fee queues only. Coaches do not
+see club fee totals or fee exports. A programme filter keeps club-wide events in
+the upcoming list. Club managers can export welfare fields when they choose the
+welfare toggle.
 
 ## Exports and audit
 

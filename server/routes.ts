@@ -1619,8 +1619,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.session.userId;
       const user = await storage.getUser(userId);
       
-      console.log(`[events/all-session] User: ${user?.email}, roles: ${user?.roles}, teamIds: ${JSON.stringify(user?.teamIds)}`);
-      
       if (!user) {
         return res.json({ success: true, events: [] });
       }
@@ -1629,10 +1627,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // For coaches: get events only from teams they manage (user.teamIds)
       if (user.roles.includes("coach") && user.teamIds.length > 0) {
-        console.log(`[events/all-session] Coach branch: fetching events for teams ${JSON.stringify(user.teamIds)}`);
         for (const teamId of user.teamIds) {
           const teamEvents = await storage.getEventsByTeamId(teamId);
-          console.log(`[events/all-session] Team ${teamId}: found ${teamEvents.length} events`);
           allEvents.push(...teamEvents);
         }
       }
@@ -1641,10 +1637,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.roles.includes("parent")) {
         const players = await storage.getPlayersByParentId(user.id);
         const playerTeamIds = players.map((player: any) => player.teamId);
-        console.log(`[events/all-session] Parent branch: fetching events for teams ${JSON.stringify(playerTeamIds)}`);
         for (const teamId of playerTeamIds) {
           const teamEvents = await storage.getEventsByTeamId(teamId);
-          console.log(`[events/all-session] Team ${teamId}: found ${teamEvents.length} events`);
           allEvents.push(...teamEvents);
         }
       }
@@ -1661,8 +1655,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       mergedEvents.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
       
       const visibleEvents = await filterEventsForUser(userId, mergedEvents);
-      console.log(`[events/all-session] Returning ${visibleEvents.length} events`);
-      
       res.json({ success: true, events: visibleEvents });
     } catch (error) {
       console.error("Get all events error:", error);
@@ -3444,11 +3436,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/club-manager/fees/:clubId/overview", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (!await canManageClub(userId, req.params.clubId)) {
+    const canManage = await canManageClub(userId, req.params.clubId);
+    const actor = await storage.getUser(userId);
+    const financeOnly = Boolean(actor?.roles?.includes("finance")) && !canManage;
+    const belongsToClub = actor?.clubId === req.params.clubId
+      || actor?.activeClubId === req.params.clubId
+      || actor?.clubMemberships?.some((membership) => membership.clubId === req.params.clubId);
+    if (!canManage && !(financeOnly && belongsToClub)) {
       return res.status(403).json({ success: false, error: "ClubManager access required" });
     }
     try {
-      res.json({ success: true, ...(await getClubFeeOverview(req.params.clubId)) });
+      const overview = await getClubFeeOverview(req.params.clubId);
+      if (financeOnly) {
+        res.json({
+          success: true,
+          fees: overview.fees.map((fee: { id: string; name: string; amount: number; dueDate: Date | null }) => ({ id: fee.id, name: fee.name, amount: fee.amount, dueDate: fee.dueDate })),
+          playerAssignments: overview.playerAssignments.map((row: { assignment: { id: string; playerId: string; teamId: string; status: string; amountDue: number; amountPaid: number; season: string | null }; fee: { id: string; name: string; amount: number; dueDate: Date | null }; player: { id: string; name: string }; team: { id: string; name: string } }) => ({
+            assignment: {
+              id: row.assignment.id,
+              playerId: row.assignment.playerId,
+              teamId: row.assignment.teamId,
+              status: row.assignment.status,
+              amountDue: row.assignment.amountDue,
+              amountPaid: row.assignment.amountPaid,
+              season: row.assignment.season,
+            },
+            fee: { id: row.fee.id, name: row.fee.name, amount: row.fee.amount, dueDate: row.fee.dueDate },
+            player: { id: row.player.id, name: row.player.name },
+            team: { id: row.team.id, name: row.team.name },
+          })),
+          memberAssignments: [],
+        });
+        return;
+      }
+      res.json({ success: true, ...overview });
     } catch (error) {
       console.error("Get club fee overview error:", error);
       res.status(500).json({ success: false, error: "Could not load club fee overview" });

@@ -3,6 +3,7 @@ import { Link, useRoute } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -12,7 +13,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatPenceAsGbp } from "@/lib/money";
 import { registrationMissingLabel } from "@shared/registration-readiness";
 import MembershipReadinessPanel from "@/components/registration/membership-readiness-panel";
-import { useAuth } from "@/hooks/use-auth";
 
 type PlayerRecord = Record<string, any>;
 
@@ -29,7 +29,9 @@ export default function RegistrationPage() {
   const [, params] = useRoute("/registration/:playerId");
   const playerId = params?.playerId || "";
   const { toast } = useToast();
-  const { hasRole } = useAuth();
+  const { hasRole, isClubManager, isAdmin } = useAuth();
+  const isStaff = hasRole("coach") || isClubManager || isAdmin;
+  const [waiverReason, setWaiverReason] = useState("");
   const registrationQuery = useQuery<any>({
     queryKey: ["/api/registrations", playerId],
     enabled: Boolean(playerId),
@@ -124,6 +126,29 @@ export default function RegistrationPage() {
   const responses = consentQuery.data?.responses ?? [];
   const trialExpiresAt = readiness?.trialExpiresAt || registrationQuery.data?.registration?.trialExpiresAt;
   const nextStep = nextStepHref(playerId, readiness?.missing);
+  const canPromote = Boolean(readiness?.ready);
+  const promote = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/registrations/${playerId}/promote`, {});
+      return response.json();
+    },
+    onSuccess: async () => {
+      toast({ title: "Player promoted", description: "This trialist is now a full member." });
+      await queryClient.invalidateQueries({ queryKey: ["/api/registrations", playerId] });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Promotion blocked", description: error.message }),
+  });
+  const waive = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", `/api/registrations/${playerId}/waiver`, { reason: waiverReason });
+      return response.json();
+    },
+    onSuccess: async () => {
+      toast({ title: "Waiver recorded", description: "The initial-payment check is now satisfied." });
+      await queryClient.invalidateQueries({ queryKey: ["/api/registrations", playerId] });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not record waiver", description: error.message }),
+  });
 
   const latestResponse = (policyId: string, version: number) =>
     responses
@@ -169,13 +194,37 @@ export default function RegistrationPage() {
               : `outstanding${typeof readiness?.payment?.pendingBalancePence === "number" ? ` · pending ${formatPenceAsGbp(readiness.payment.pendingBalancePence)}` : ""}`}
           </p>
           {readiness?.missing?.length > 0 && (
-            <ul className="list-disc pl-5 text-muted-foreground">
+            <ul className="list-disc pl-5 text-muted-foreground" data-testid="registration-missing-checks">
               {readiness.missing.map((item: string) => <li key={item}>{registrationMissingLabel(item)}</li>)}
             </ul>
           )}
           <Button asChild variant="outline" size="sm">
             <a href={nextStep.href}>{nextStep.label}</a>
           </Button>
+          {isStaff && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
+            <div className="space-y-3 pt-2" data-testid="staff-registration-actions">
+              {(isClubManager || isAdmin) && (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    placeholder="Waiver reason"
+                    value={waiverReason}
+                    onChange={(event) => setWaiverReason(event.target.value)}
+                    data-testid="input-registration-waiver"
+                  />
+                  <Button variant="outline" onClick={() => waive.mutate()} disabled={!waiverReason || waive.isPending}>
+                    Record payment waiver
+                  </Button>
+                </div>
+              )}
+              <Button
+                onClick={() => promote.mutate()}
+                disabled={promote.isPending || !canPromote}
+                data-testid="button-promote-trialist"
+              >
+                Promote to full member
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 

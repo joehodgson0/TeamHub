@@ -36,8 +36,9 @@ export default function CreateClubEventModal({ open, onOpenChange }: CreateClubE
 
   const createEventMutation = useMutation({
     mutationFn: async (eventData: unknown) => {
-      if (!user?.clubId) throw new Error("Select a club before adding a club-wide event");
-      const response = await apiRequest("POST", `/api/clubs/${user.clubId}/events`, eventData);
+      const clubId = user?.activeClubId || user?.clubId;
+      if (!clubId) throw new Error("Select a club before adding a club-wide event");
+      const response = await apiRequest("POST", `/api/clubs/${clubId}/events`, eventData);
       const result = await response.json();
       if (!result.success) throw new Error(result.error);
       return result.event;
@@ -46,7 +47,7 @@ export default function CreateClubEventModal({ open, onOpenChange }: CreateClubE
       queryClient.invalidateQueries({ queryKey: ["/api/events"] });
       queryClient.invalidateQueries({ queryKey: ["/api/events/all-session"] });
       queryClient.invalidateQueries({ queryKey: ["/api/events/upcoming-session"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/clubs", user?.clubId, "calendar"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/clubs", user?.activeClubId || user?.clubId, "calendar"] });
     },
   });
 
@@ -149,6 +150,12 @@ export default function CreateClubEventModal({ open, onOpenChange }: CreateClubE
                 </FormItem>
               )}
             />
+
+            {selectedType === "match" && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="club-wide-match-trialist-warning">
+                Trialist parents will not see a club-wide match. Create a team fixture if trialists should be invited.
+              </p>
+            )}
 
             {selectedType === "match" && (
               <FormField
