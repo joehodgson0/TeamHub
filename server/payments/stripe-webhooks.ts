@@ -10,6 +10,7 @@ import {
 } from "../stripeClient";
 import { applyStripeRefundTotal, finalizeStripePayment } from "./stripe-connect-service";
 import { sendMembershipPaymentFailureAlert, settleVerifiedMembershipPayment } from "../services/membershipPaymentService";
+import { settleVerifiedKitPayment } from "../services/kitShopService";
 import { paymentIntentWebhookOutcome } from "./payment-rules";
 
 async function markPaymentFailed(paymentId?: string, stripeAccountId?: string) {
@@ -195,6 +196,13 @@ export async function processStripeConnectWebhook(payload: Buffer, signature: st
         const charge = await directPaymentChargeDetails(stripe, intent.id, stripeAccountId);
         if (payment.membershipSubscriptionId) {
           await settleVerifiedMembershipPayment({
+            paymentId,
+            providerPaymentId: intent.id,
+            receiptUrl: charge.receiptUrl,
+            stripeProcessingFeeAmount: charge.stripeProcessingFeeAmount,
+          });
+        } else if (payment.kitOrderId) {
+          await settleVerifiedKitPayment({
             paymentId,
             providerPaymentId: intent.id,
             receiptUrl: charge.receiptUrl,

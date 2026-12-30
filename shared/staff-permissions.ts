@@ -87,6 +87,10 @@ export const PERMISSIONS = [
   "admin.export.welfare",
   "staff.manage",
   "policies.manage",
+  "kit.catalogue.manage",
+  "kit.orders.view",
+  "kit.orders.manage",
+  "kit.export",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -133,6 +137,10 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "admin.dashboard",
     "admin.export.general",
     "policies.manage",
+    "kit.catalogue.manage",
+    "kit.orders.view",
+    "kit.orders.manage",
+    "kit.export",
   ],
   welfareOfficer: [
     "registrations.view",
@@ -155,9 +163,10 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "admin.dashboard",
     "admin.export.general",
     "admin.export.finance",
+    "kit.orders.view",
   ],
   clubManager: [...PERMISSIONS],
-  finance: ["fees.view", "fees.manage", "admin.dashboard", "admin.export.finance"],
+  finance: ["fees.view", "fees.manage", "admin.dashboard", "admin.export.finance", "kit.orders.view", "kit.export"],
   admin: [...PERMISSIONS],
 };
 
@@ -261,6 +270,9 @@ export const NAV_PERMISSIONS: Record<string, Permission | "always" | "parent" | 
   "/dashboard": "always",
   "/administration": "admin.dashboard",
   "/staff": "staff.manage",
+  "/kit-shop": "parent",
+  "/kit-catalogue": "kit.catalogue.manage",
+  "/kit-orders": "kit.orders.view",
   "/club": "always",
   "/team": "always",
   "/events": "events.view",

@@ -20,6 +20,9 @@ import {
   BadgePoundSterling,
   LayoutList,
   UserCog,
+  ShoppingBag,
+  Shirt,
+  Package,
 } from "lucide-react";
 
 const navigationItems = [
@@ -31,6 +34,9 @@ const navigationItems = [
   { path: "/events", label: "Events", icon: Calendar },
   { path: "/squad-numbers", label: "Squad numbers", icon: Hash },
   { path: "/memberships", label: "Memberships", icon: BadgePoundSterling },
+  { path: "/kit-shop", label: "Kit shop", icon: ShoppingBag },
+  { path: "/kit-catalogue", label: "Kit catalogue", icon: Shirt },
+  { path: "/kit-orders", label: "Kit orders", icon: Package },
   { path: "/fees", label: "Fees", icon: PoundSterling },
   { path: "/payments", label: "Payments", icon: Receipt },
   { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck },

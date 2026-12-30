@@ -11,7 +11,7 @@ still open, so these defaults can be changed in that one module.
 | Parent | Own linked children | Full child record for those children |
 | Coach | Assigned teams | Team registration, consent status, emergency contacts, squad numbers, events. No medical fields |
 | Head coach | Whole club | Coach tools across every club team. No medical fields |
-| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, general exports. No medical fields |
+| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, kit catalogue and fulfilment, general exports. No medical fields |
 | Welfare officer | Whole club | Medical, contact and welfare fields, welfare exports. No fee management |
 | Director | Whole club | Club overview, general and finance exports, club events. No contact or medical fields |
 | Finance | Whole club | Fees, payments and finance exports. No registration medical records |

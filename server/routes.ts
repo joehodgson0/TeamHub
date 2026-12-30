@@ -40,6 +40,7 @@ import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
 import { registerMembershipPaymentRoutes } from "./membershipPaymentRoutes";
 import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
 import { registerStaffRoleRoutes } from "./staffRoleRoutes";
+import { registerKitShopRoutes } from "./kitShopRoutes";
 import { actorHasClubPermission, canViewPlayerMedical, isClubWideStaff, loadActor, membershipRolesForClub } from "./services/clubAccess";
 import { minimisePlayerFields } from "@shared/staff-permissions";
 import { startPlayerRegistration } from "./services/registrationService";
@@ -106,6 +107,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerMembershipPaymentRoutes(app);
   registerAdminDashboardRoutes(app);
   registerStaffRoleRoutes(app);
+  registerKitShopRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
