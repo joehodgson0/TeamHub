@@ -24,6 +24,7 @@ import PoliciesPage from "@/pages/policies";
 import SquadNumbersPage from "@/pages/squad-numbers";
 import MembershipsPage from "@/pages/memberships";
 import AdministrationPage from "@/pages/administration";
+import StaffPage from "@/pages/staff";
 import NotFound from "@/pages/not-found";
 import RoleSelection from "@/pages/auth/role-selection";
 import Register from "@/pages/auth/register";
@@ -123,6 +124,7 @@ function MemberSwitch() {
         <Route path="/squad-numbers" component={SquadNumbersPage} />
         <Route path="/memberships" component={MembershipsPage} />
         <Route path="/administration" component={AdministrationPage} />
+        <Route path="/staff" component={StaffPage} />
         <Route path="/posts" component={Posts} />
         <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />

@@ -35,6 +35,7 @@ import PoliciesPage from "@/pages/policies";
 import SquadNumbersPage from "@/pages/squad-numbers";
 import MembershipsPage from "@/pages/memberships";
 import AdministrationPage from "@/pages/administration";
+import StaffPage from "@/pages/staff";
 
 function WebsiteSessionHandoff({ token }: { token: string }) {
   const [failed, setFailed] = useState(false);
@@ -166,6 +167,7 @@ function Router() {
         <Route path="/squad-numbers" component={SquadNumbersPage} />
         <Route path="/memberships" component={MembershipsPage} />
         <Route path="/administration" component={AdministrationPage} />
+        <Route path="/staff" component={StaffPage} />
         <Route path="/posts" component={Posts} />
         <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />

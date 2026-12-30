@@ -19,13 +19,15 @@
     "build": "vite build && esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc",
-    "test:payments": "tsx --test server/payments/payment-rules.test.ts server/paymentEnvironment.test.ts",
+    "test:payments": "tsx --test server/payments/payment-rules.test.ts server/paymentEnvironment.test.ts shared/membership-payment-rules.test.ts",
+    "test:membership": "tsx --test shared/membership-package-rules.test.ts shared/membership-payment-rules.test.ts shared/registration-payment.test.ts server/services/membership-packages.integration.test.ts server/services/membership-payments.integration.test.ts server/services/registration-membership-payment.integration.test.ts",
     "test:tidi-public": "tsx --test client/src/brand/tidi/public-copy.test.ts",
     "test:registration": "tsx --test shared/registration-readiness.test.ts shared/trialist-event-access.test.ts shared/consent-rules.test.ts server/services/registration-consent.integration.test.ts",
     "test:admin": "tsx --test server/services/admin-dashboard.integration.test.ts",
     "test:squad-numbers": "tsx --test shared/squad-number-rules.test.ts server/services/squad-number.integration.test.ts",
     "test:calendar": "tsx --test server/services/club-calendar.integration.test.ts",
     "test:messaging": "tsx --test server/messaging-routes.test.ts server/services/messaging.integration.test.ts",
+    "test:staff-roles": "tsx --test shared/staff-permissions.test.ts shared/display-identity.test.ts server/services/staff-roles.integration.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

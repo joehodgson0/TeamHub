@@ -85,7 +85,9 @@ export default function Login() {
         navigate(`/team-invite?token=${encodeURIComponent(inviteToken)}`);
       } else if (!user.roles || user.roles.length === 0) {
         navigate("/role-selection");
-      } else if (user.roles?.includes("finance") && !user.roles.includes("coach") && !user.roles.includes("parent") && !user.roles.includes("clubManager") && !user.roles.includes("admin")) {
+      } else if (user.roles?.includes("finance") && !user.roles.includes("coach") && !user.roles.includes("parent") && !user.roles.includes("clubManager") && !user.roles.includes("admin") && !user.roles.includes("secretary") && !user.roles.includes("director")) {
+        navigate("/administration");
+      } else if ((user.roles?.includes("secretary") || user.roles?.includes("welfareOfficer") || user.roles?.includes("director") || user.roles?.includes("headCoach")) && !user.roles.includes("parent") && !user.roles.includes("coach") && !user.roles.includes("clubManager")) {
         navigate("/administration");
       } else if (!user.clubId) {
         navigate("/team");

@@ -22,7 +22,8 @@ import { evaluateRegistrationReadiness, isRegistrationFormComplete } from "@shar
 import { unifyRegistrationPaymentState } from "@shared/registration-payment";
 import { isCurrentMembershipStatus } from "@shared/membership-package-rules";
 import { splitPlayerName } from "@shared/player-name";
-import { canManageClub, canPromoteTeam } from "./clubAccess";
+import { actorHasClubPermission, canManageClub, canPromoteTeam, isClubWideStaff, loadActor, membershipRolesForClub } from "./clubAccess";
+import { minimisePlayerFields } from "@shared/staff-permissions";
 import { getRequiredConsentState } from "./consentService";
 import { RegistrationError } from "./registrationErrors";
 import { dependentDateKey, normalizeDependentName } from "./dependentIdentity";
@@ -235,6 +236,7 @@ export async function getRegistrationReadiness(playerId: string) {
         kind: item.kind,
         description: item.description,
         amountPence: item.amountPence,
+        amountPaidPence: item.amountPaidPence,
         dueDate: item.dueDate,
         status: item.status,
       })),
@@ -318,8 +320,9 @@ export async function updateClubTrialExpiry(params: {
 }
 
 export async function getClubRegistrationReadiness(clubId: string, actorUserId: string) {
-  if (!(await canManageClub(actorUserId, clubId))) {
-    throw new RegistrationError("Only club managers can view club-wide registration readiness", 403);
+  const actor = await loadActor(actorUserId);
+  if (!isClubWideStaff(actor, clubId) || !actorHasClubPermission(actor, clubId, "registrations.view")) {
+    throw new RegistrationError("You cannot view club-wide registration readiness", 403);
   }
   const clubTeams = await storage.getTeamsByClubId(clubId);
   const rows = [];
@@ -356,17 +359,31 @@ export async function getTeamRegistrationReadiness(teamId: string, actorUserId: 
   return rows;
 }
 
+async function canViewRegistration(actorUserId: string, teamId: string, clubId: string) {
+  if (await canPromoteTeam(actorUserId, teamId, clubId)) return true;
+  const actor = await loadActor(actorUserId);
+  if (!actorHasClubPermission(actor, clubId, "registrations.view")) return false;
+  if (isClubWideStaff(actor, clubId)) return true;
+  return Boolean(actor?.teamIds?.includes(teamId));
+}
+
 export async function getRegistrationForActor(playerId: string, actorUserId: string) {
   const player = await storage.getPlayer(playerId);
   if (!player) throw new RegistrationError("Player not found", 404);
   const registration = await ensurePlayerRegistration(playerId);
   const isGuardian = await storage.isPlayerGuardian(playerId, actorUserId);
-  const canStaff = await canPromoteTeam(actorUserId, registration.teamId, registration.clubId);
+  const canStaff = await canViewRegistration(actorUserId, registration.teamId, registration.clubId);
   if (!isGuardian && !canStaff) {
     throw new RegistrationError("You cannot view this registration", 403);
   }
+  const actor = await loadActor(actorUserId);
+  const visiblePlayer = minimisePlayerFields(
+    player as unknown as Record<string, unknown>,
+    membershipRolesForClub(actor, registration.clubId),
+    { fullAccess: isGuardian },
+  );
   return {
-    player,
+    player: visiblePlayer,
     registration,
     readiness: await getRegistrationReadiness(playerId),
   };

@@ -13,14 +13,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatPenceAsGbp } from "@/lib/money";
 import { registrationMissingLabel } from "@shared/registration-readiness";
 import MembershipReadinessPanel from "@/components/registration/membership-readiness-panel";
+import MembershipCheckoutPanel from "@/components/memberships/membership-checkout-panel";
 
 type PlayerRecord = Record<string, any>;
 
 function nextStepHref(playerId: string, missing: string[] | undefined): { href: string; label: string } {
   if (missing?.includes("forms")) return { href: "#registration-forms", label: "Complete player details" };
   if (missing?.includes("required_consent")) return { href: "#registration-consent", label: "Review club policies" };
-  if (missing?.includes("payment_schedule") || missing?.includes("initial_payment")) {
+  if (missing?.includes("payment_schedule")) {
     return { href: "#registration-membership", label: "Choose a membership package" };
+  }
+  if (missing?.includes("initial_payment")) {
+    return { href: "#registration-membership-payment", label: "Pay the first membership instalment" };
   }
   return { href: `/memberships?playerId=${encodeURIComponent(playerId)}`, label: "Review membership" };
 }
@@ -30,7 +34,7 @@ export default function RegistrationPage() {
   const playerId = params?.playerId || "";
   const { toast } = useToast();
   const { hasRole, isClubManager, isAdmin } = useAuth();
-  const isStaff = hasRole("coach") || isClubManager || isAdmin;
+  const isStaff = hasRole("coach") || hasRole("headCoach") || hasRole("secretary") || hasRole("welfareOfficer") || hasRole("director") || isClubManager || isAdmin;
   const [waiverReason, setWaiverReason] = useState("");
   const registrationQuery = useQuery<any>({
     queryKey: ["/api/registrations", playerId],
@@ -41,10 +45,16 @@ export default function RegistrationPage() {
     enabled: Boolean(playerId),
   });
   const player: PlayerRecord | undefined = registrationQuery.data?.player;
+  const canViewMedical = Boolean(player && ("doctorName" in player || "doctorPhone" in player || "additionalInformation" in player));
+  const canViewContact = Boolean(player && ("emergencyContacts" in player || "streetAddress1" in player || "dateOfBirth" in player));
   const clubId = registrationQuery.data?.registration?.clubId;
   const policiesQuery = useQuery<any>({
     queryKey: ["/api/clubs", clubId, "policies"],
     enabled: Boolean(clubId),
+  });
+  const membershipsQuery = useQuery<any>({
+    queryKey: ["/api/memberships/mine"],
+    enabled: hasRole("parent") && Boolean(playerId),
   });
 
   const [draft, setDraft] = useState({
@@ -201,7 +211,7 @@ export default function RegistrationPage() {
           <Button asChild variant="outline" size="sm">
             <a href={nextStep.href}>{nextStep.label}</a>
           </Button>
-          {isStaff && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
+          {(hasRole("coach") || hasRole("headCoach") || isClubManager || isAdmin) && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
             <div className="space-y-3 pt-2" data-testid="staff-registration-actions">
               {(isClubManager || isAdmin) && (
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -234,16 +244,20 @@ export default function RegistrationPage() {
           <form className="grid gap-4 md:grid-cols-2" onSubmit={onSubmit}>
             <div><Label htmlFor="firstName">First name</Label><Input id="firstName" value={draft.firstName} onChange={(e) => setDraft({ ...draft, firstName: e.target.value })} /></div>
             <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" value={draft.lastName} onChange={(e) => setDraft({ ...draft, lastName: e.target.value })} /></div>
-            <div><Label htmlFor="dob">Date of birth</Label><Input id="dob" type="date" value={draft.dateOfBirth} onChange={(e) => setDraft({ ...draft, dateOfBirth: e.target.value })} /></div>
-            <div><Label htmlFor="town">Town/City</Label><Input id="town" value={draft.townCity} onChange={(e) => setDraft({ ...draft, townCity: e.target.value })} /></div>
-            <div><Label htmlFor="county">County/Region</Label><Input id="county" value={draft.countyRegion} onChange={(e) => setDraft({ ...draft, countyRegion: e.target.value })} /></div>
-            <div><Label htmlFor="postcode">Post code</Label><Input id="postcode" value={draft.postCode} onChange={(e) => setDraft({ ...draft, postCode: e.target.value })} /></div>
-            <div><Label htmlFor="country">Country</Label><Input id="country" value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /></div>
-            <div><Label htmlFor="doctor">Doctor name</Label><Input id="doctor" value={draft.doctorName} onChange={(e) => setDraft({ ...draft, doctorName: e.target.value })} /></div>
-            <div><Label htmlFor="doctorPhone">Doctor phone</Label><Input id="doctorPhone" value={draft.doctorPhone} onChange={(e) => setDraft({ ...draft, doctorPhone: e.target.value })} /></div>
-            <div><Label htmlFor="ecFirst">Emergency contact first name</Label><Input id="ecFirst" value={draft.emergencyFirstName} onChange={(e) => setDraft({ ...draft, emergencyFirstName: e.target.value })} /></div>
-            <div><Label htmlFor="ecLast">Emergency contact last name</Label><Input id="ecLast" value={draft.emergencyLastName} onChange={(e) => setDraft({ ...draft, emergencyLastName: e.target.value })} /></div>
-            <div><Label htmlFor="ecPhone">Emergency contact mobile</Label><Input id="ecPhone" value={draft.emergencyPhone} onChange={(e) => setDraft({ ...draft, emergencyPhone: e.target.value })} /></div>
+            {canViewContact && <div><Label htmlFor="dob">Date of birth</Label><Input id="dob" type="date" value={draft.dateOfBirth} onChange={(e) => setDraft({ ...draft, dateOfBirth: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="town">Town/City</Label><Input id="town" value={draft.townCity} onChange={(e) => setDraft({ ...draft, townCity: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="county">County/Region</Label><Input id="county" value={draft.countyRegion} onChange={(e) => setDraft({ ...draft, countyRegion: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="postcode">Post code</Label><Input id="postcode" value={draft.postCode} onChange={(e) => setDraft({ ...draft, postCode: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="country">Country</Label><Input id="country" value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /></div>}
+            {canViewMedical && (
+              <>
+                <div><Label htmlFor="doctor">Doctor name</Label><Input id="doctor" data-testid="input-doctor-name" value={draft.doctorName} onChange={(e) => setDraft({ ...draft, doctorName: e.target.value })} /></div>
+                <div><Label htmlFor="doctorPhone">Doctor phone</Label><Input id="doctorPhone" value={draft.doctorPhone} onChange={(e) => setDraft({ ...draft, doctorPhone: e.target.value })} /></div>
+              </>
+            )}
+            {canViewContact && <div><Label htmlFor="ecFirst">Emergency contact first name</Label><Input id="ecFirst" data-testid="input-emergency-first" value={draft.emergencyFirstName} onChange={(e) => setDraft({ ...draft, emergencyFirstName: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="ecLast">Emergency contact last name</Label><Input id="ecLast" value={draft.emergencyLastName} onChange={(e) => setDraft({ ...draft, emergencyLastName: e.target.value })} /></div>}
+            {canViewContact && <div><Label htmlFor="ecPhone">Emergency contact mobile</Label><Input id="ecPhone" value={draft.emergencyPhone} onChange={(e) => setDraft({ ...draft, emergencyPhone: e.target.value })} /></div>}
             <div className="md:col-span-2">
               <Button type="submit" disabled={saveDraft.isPending}>Save draft</Button>
             </div>
@@ -308,6 +322,16 @@ export default function RegistrationPage() {
           </Card>
         )}
       </div>
+      {hasRole("parent") && (
+        <div id="registration-membership-payment">
+          {(() => {
+            const child = membershipsQuery.data?.dashboard?.children?.find((row: any) => row.playerId === playerId);
+            return child?.subscription ? (
+              <MembershipCheckoutPanel playerId={playerId} clubId={child.clubId || clubId} subscription={child.subscription} />
+            ) : null;
+          })()}
+        </div>
+      )}
     </div>
   );
 }

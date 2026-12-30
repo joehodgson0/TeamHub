@@ -123,9 +123,14 @@ export default function MembershipReadinessPanel({
                 </li>
               ))}
             </ul>
-            <Button asChild variant="outline" size="sm">
-              <Link href={`/memberships?playerId=${encodeURIComponent(playerId)}`}>Review membership</Link>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={`/memberships?playerId=${encodeURIComponent(playerId)}`}>Review membership</Link>
+              </Button>
+              <Button asChild size="sm">
+                <a href="#registration-membership-payment">Pay first instalment</a>
+              </Button>
+            </div>
           </div>
         ) : (
           <>
