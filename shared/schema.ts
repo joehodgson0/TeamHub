@@ -1805,6 +1805,147 @@ export const adminExportAudits = pgTable(
   ],
 );
 
+export const clubMessageKindEnum = z.enum(["general", "urgent", "reminder", "attendance_request"]);
+export type ClubMessageKind = z.infer<typeof clubMessageKindEnum>;
+export const clubMessageAudienceEnum = z.enum(["club", "teams", "children", "package"]);
+export type ClubMessageAudience = z.infer<typeof clubMessageAudienceEnum>;
+export const clubMessageStatusEnum = z.enum(["scheduled", "sending", "sent"]);
+export type ClubMessageStatus = z.infer<typeof clubMessageStatusEnum>;
+export const clubMessageInboxStatusEnum = z.enum(["unread", "read"]);
+export type ClubMessageInboxStatus = z.infer<typeof clubMessageInboxStatusEnum>;
+export const clubMessageChannelEnum = z.enum(["inbox", "email", "push"]);
+export type ClubMessageChannel = z.infer<typeof clubMessageChannelEnum>;
+export const clubMessageDeliveryStatusEnum = z.enum(["queued", "sent", "failed", "read"]);
+export type ClubMessageDeliveryStatus = z.infer<typeof clubMessageDeliveryStatusEnum>;
+
+export const sendClubMessageSchema = z.object({
+  clubId: z.string().min(1).optional(),
+  kind: clubMessageKindEnum,
+  title: z.string().trim().min(1).max(160),
+  body: z.string().trim().min(1).max(8000),
+  audienceType: clubMessageAudienceEnum,
+  teamIds: z.array(z.string().min(1)).max(50).optional(),
+  playerIds: z.array(z.string().min(1)).max(200).optional(),
+  packageId: z.string().min(1).optional().nullable(),
+  policyId: z.string().min(1).optional().nullable(),
+  linkUrl: z.string().trim().url().max(500).optional().nullable().or(z.literal("")),
+  linkLabel: z.string().trim().max(80).optional().nullable(),
+  eventId: z.string().min(1).optional().nullable(),
+  scheduledAt: z.coerce.date().optional().nullable(),
+}).superRefine((value, ctx) => {
+  if (value.audienceType === "teams" && (!value.teamIds || value.teamIds.length === 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select at least one team", path: ["teamIds"] });
+  }
+  if (value.audienceType === "children" && (!value.playerIds || value.playerIds.length === 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select at least one child", path: ["playerIds"] });
+  }
+  if (value.audienceType === "package" && !value.packageId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select a membership package", path: ["packageId"] });
+  }
+  if (value.kind === "reminder" && !value.scheduledAt) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Reminders need a scheduled send time", path: ["scheduledAt"] });
+  }
+  if (value.kind === "attendance_request" && !value.eventId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Attendance requests must be linked to an event", path: ["eventId"] });
+  }
+  if (value.linkUrl && value.linkUrl !== "" && !/^https?:\/\//i.test(value.linkUrl)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Links must start with http:// or https://", path: ["linkUrl"] });
+  }
+});
+export type SendClubMessage = z.infer<typeof sendClubMessageSchema>;
+
+export const clubMessages = pgTable(
+  "club_messages",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    senderUserId: varchar("sender_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    senderRole: varchar("sender_role").notNull(),
+    kind: varchar("kind").$type<ClubMessageKind>().notNull(),
+    title: varchar("title").notNull(),
+    body: text("body").notNull(),
+    audienceType: varchar("audience_type").$type<ClubMessageAudience>().notNull(),
+    audienceTeamIds: jsonb("audience_team_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    audiencePlayerIds: jsonb("audience_player_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    audiencePackageId: varchar("audience_package_id"),
+    policyId: varchar("policy_id").references(() => clubPolicies.id, { onDelete: "set null" }),
+    linkUrl: varchar("link_url"),
+    linkLabel: varchar("link_label"),
+    eventId: varchar("event_id").references(() => events.id, { onDelete: "set null" }),
+    scheduledAt: timestamp("scheduled_at"),
+    status: varchar("status").$type<ClubMessageStatus>().notNull().default("sending"),
+    sentAt: timestamp("sent_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_club_messages_club").on(table.clubId, table.createdAt),
+    index("IDX_club_messages_sender").on(table.senderUserId, table.createdAt),
+    index("IDX_club_messages_scheduled").on(table.status, table.scheduledAt),
+    check("club_messages_kind_check", sql`${table.kind} in ('general', 'urgent', 'reminder', 'attendance_request')`),
+    check("club_messages_audience_check", sql`${table.audienceType} in ('club', 'teams', 'children', 'package')`),
+    check("club_messages_status_check", sql`${table.status} in ('scheduled', 'sending', 'sent')`),
+  ],
+);
+
+export const clubMessageRecipients = pgTable(
+  "club_message_recipients",
+  {
+    id: varchar("id").primaryKey(),
+    messageId: varchar("message_id").notNull().references(() => clubMessages.id, { onDelete: "cascade" }),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    playerIds: jsonb("player_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    inboxStatus: varchar("inbox_status").$type<ClubMessageInboxStatus>().notNull().default("unread"),
+    readAt: timestamp("read_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_club_message_recipients_message_user").on(table.messageId, table.userId),
+    index("IDX_club_message_recipients_user").on(table.userId, table.inboxStatus),
+    check("club_message_recipients_inbox_check", sql`${table.inboxStatus} in ('unread', 'read')`),
+  ],
+);
+
+export const clubMessageDeliveries = pgTable(
+  "club_message_deliveries",
+  {
+    id: varchar("id").primaryKey(),
+    messageId: varchar("message_id").notNull().references(() => clubMessages.id, { onDelete: "cascade" }),
+    recipientUserId: varchar("recipient_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    channel: varchar("channel").$type<ClubMessageChannel>().notNull(),
+    status: varchar("status").$type<ClubMessageDeliveryStatus>().notNull().default("queued"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    lastError: varchar("last_error"),
+    providerMessageId: varchar("provider_message_id"),
+    queuedAt: timestamp("queued_at").notNull().defaultNow(),
+    sentAt: timestamp("sent_at"),
+    readAt: timestamp("read_at"),
+  },
+  (table) => [
+    uniqueIndex("IDX_club_message_deliveries_unique").on(table.messageId, table.recipientUserId, table.channel),
+    index("IDX_club_message_deliveries_status").on(table.status, table.channel),
+    check("club_message_deliveries_channel_check", sql`${table.channel} in ('inbox', 'email', 'push')`),
+    check("club_message_deliveries_status_check", sql`${table.status} in ('queued', 'sent', 'failed', 'read')`),
+    check("club_message_deliveries_attempt_check", sql`${table.attemptCount} >= 0`),
+  ],
+);
+
+export const clubMessageAudits = pgTable(
+  "club_message_audits",
+  {
+    id: varchar("id").primaryKey(),
+    messageId: varchar("message_id").notNull().references(() => clubMessages.id, { onDelete: "cascade" }),
+    actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    action: varchar("action").notNull(),
+    audienceSummary: jsonb("audience_summary").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_club_message_audits_message").on(table.messageId, table.createdAt),
+    index("IDX_club_message_audits_actor").on(table.actorUserId, table.createdAt),
+    check("club_message_audits_action_check", sql`${table.action} in ('created', 'scheduled', 'sent')`),
+  ],
+);
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -1859,6 +2000,10 @@ export type MembershipPaymentScheduleItem = typeof membershipPaymentScheduleItem
 export type MembershipPaymentAllocation = typeof membershipPaymentAllocations.$inferSelect;
 export type MembershipSavedPaymentMethod = typeof membershipSavedPaymentMethods.$inferSelect;
 export type AdminExportAudit = typeof adminExportAudits.$inferSelect;
+export type ClubMessage = typeof clubMessages.$inferSelect;
+export type ClubMessageRecipient = typeof clubMessageRecipients.$inferSelect;
+export type ClubMessageDelivery = typeof clubMessageDeliveries.$inferSelect;
+export type ClubMessageAudit = typeof clubMessageAudits.$inferSelect;
 export type StaffRoleAudit = typeof staffRoleAudits.$inferSelect;
 export type KitCatalogueItem = typeof kitCatalogueItems.$inferSelect;
 export type KitCatalogueVariant = typeof kitCatalogueVariants.$inferSelect;

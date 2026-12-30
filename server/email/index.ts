@@ -10,8 +10,17 @@ import { ConsoleEmailProvider } from "./console-provider";
 import { ResendEmailProvider } from "./resend-provider";
 
 let providerInstance: IEmailProvider | null = null;
+let testProvider: IEmailProvider | null = null;
+
+export function setEmailProviderForTests(provider: IEmailProvider | null) {
+  testProvider = provider;
+}
 
 export function getEmailProvider(): IEmailProvider {
+  if (testProvider) {
+    return testProvider;
+  }
+
   if (providerInstance) {
     return providerInstance;
   }

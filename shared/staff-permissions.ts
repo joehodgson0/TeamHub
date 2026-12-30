@@ -91,6 +91,11 @@ export const PERMISSIONS = [
   "kit.orders.view",
   "kit.orders.manage",
   "kit.export",
+  "messages.send.club",
+  "messages.send.teams",
+  "messages.send.children",
+  "messages.send.package",
+  "messages.attachPolicy",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -111,6 +116,7 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "events.view",
     "admin.dashboard",
     "admin.export.general",
+    "messages.send.teams",
   ],
   headCoach: [
     "registrations.view",
@@ -122,6 +128,8 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "events.view",
     "admin.dashboard",
     "admin.export.general",
+    "messages.send.teams",
+    "messages.send.children",
   ],
   secretary: [
     "registrations.view",
@@ -141,6 +149,11 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "kit.orders.view",
     "kit.orders.manage",
     "kit.export",
+    "messages.send.club",
+    "messages.send.teams",
+    "messages.send.children",
+    "messages.send.package",
+    "messages.attachPolicy",
   ],
   welfareOfficer: [
     "registrations.view",
@@ -152,6 +165,9 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "admin.dashboard",
     "admin.export.general",
     "admin.export.welfare",
+    "messages.send.club",
+    "messages.send.teams",
+    "messages.send.children",
   ],
   director: [
     "registrations.view",
@@ -164,9 +180,11 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "admin.export.general",
     "admin.export.finance",
     "kit.orders.view",
+    "messages.send.club",
+    "messages.send.teams",
   ],
   clubManager: [...PERMISSIONS],
-  finance: ["fees.view", "fees.manage", "admin.dashboard", "admin.export.finance", "kit.orders.view", "kit.export"],
+  finance: ["fees.view", "fees.manage", "admin.dashboard", "admin.export.finance", "kit.orders.view", "kit.export", "messages.send.package"],
   admin: [...PERMISSIONS],
 };
 
@@ -242,6 +260,29 @@ export function canAssignStaffRoles(roles: readonly string[] | null | undefined)
   return hasPermission(roles, "staff.manage");
 }
 
+export const MESSAGE_AUDIENCE_PERMISSIONS = {
+  club: "messages.send.club",
+  teams: "messages.send.teams",
+  children: "messages.send.children",
+  package: "messages.send.package",
+} as const;
+
+export function canSendClubMessageAudience(
+  roles: readonly string[] | null | undefined,
+  audience: keyof typeof MESSAGE_AUDIENCE_PERMISSIONS,
+): boolean {
+  return hasPermission(roles, MESSAGE_AUDIENCE_PERMISSIONS[audience]);
+}
+
+export function canSendAnyClubMessage(roles: readonly string[] | null | undefined): boolean {
+  return (Object.keys(MESSAGE_AUDIENCE_PERMISSIONS) as Array<keyof typeof MESSAGE_AUDIENCE_PERMISSIONS>)
+    .some((audience) => canSendClubMessageAudience(roles, audience));
+}
+
+export function canAttachMessagePolicy(roles: readonly string[] | null | undefined): boolean {
+  return hasPermission(roles, "messages.attachPolicy");
+}
+
 export function fieldVisibilityForRoles(roles: readonly string[] | null | undefined): FieldVisibility {
   return {
     medical: canViewMedicalFields(roles),
@@ -284,6 +325,7 @@ export const NAV_PERMISSIONS: Record<string, Permission | "always" | "parent" | 
   "/policies": "policies.manage",
   "/dependents": "parent",
   "/posts": "always",
+  "/messages": "always",
   "/settings": "always",
 };
 

@@ -40,6 +40,18 @@ welfare officer, director and finance for people already in their club. Each
 change writes a `staff_role_audits` row with actor, target, club, action and
 role. The audit row does not store medical or contact payloads.
 
+## Messaging
+
+`/messages` uses the same matrix:
+
+- Club manager, admin and secretary: club, teams, children and packages; secretaries and managers may attach policies
+- Head coach: any club team, and specific children
+- Welfare officer: club, teams and children
+- Director: club and teams
+- Finance: membership-package families
+- Coach: assigned teams only
+- Parent: inbox only
+
 Apply `migrations/0015_staff_roles_safeguarding.sql` (or `npm run db:push`)
 before using staff roles on an existing database. Parallel TiDI work uses
 `0013` for payments and `0014` for communications.

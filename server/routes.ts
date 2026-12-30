@@ -39,6 +39,7 @@ import { registerSquadNumberRoutes } from "./squadNumberRoutes";
 import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
 import { registerMembershipPaymentRoutes } from "./membershipPaymentRoutes";
 import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
+import { registerMessagingRoutes } from "./messagingRoutes";
 import { registerStaffRoleRoutes } from "./staffRoleRoutes";
 import { registerKitShopRoutes } from "./kitShopRoutes";
 import { actorHasClubPermission, canViewPlayerMedical, isClubWideStaff, loadActor, membershipRolesForClub } from "./services/clubAccess";
@@ -106,6 +107,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerMembershipPackageRoutes(app);
   registerMembershipPaymentRoutes(app);
   registerAdminDashboardRoutes(app);
+  registerMessagingRoutes(app);
   registerStaffRoleRoutes(app);
   registerKitShopRoutes(app);
 
