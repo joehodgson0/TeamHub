@@ -37,6 +37,7 @@ type DashboardResponse = {
       squadNumbers: Array<{ allocationId: string; playerName: string; teamName: string; number: number; href: string }>;
       events: Array<{ eventId: string; type: string; teamName: string; startTime: string; location: string; href: string }>;
       fees: Array<{ assignmentId: string; playerName: string; teamName: string; outstandingPence: number; status: string; href: string }>;
+      membershipPaymentFailures?: Array<{ scheduleItemId: string; playerName: string; description: string; outstandingPence: number; lastFailureMessage: string | null; href: string }>;
     };
     generatedAt: string;
   };
@@ -265,6 +266,19 @@ export default function AdministrationPage() {
                 ))}
               </CardContent>
             </Card>
+            )}
+            {dashboard.permissions.canViewFinance && (
+              <Card className="lg:col-span-2" data-testid="admin-membership-payment-failures">
+                <CardHeader><CardTitle>Membership payment failures</CardTitle></CardHeader>
+                <CardContent className="space-y-3">
+                  {(dashboard.queues.membershipPaymentFailures ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No failed membership payments need staff action.</p> : (dashboard.queues.membershipPaymentFailures ?? []).map((row) => (
+                    <Link key={row.scheduleItemId} href={row.href} className="flex items-center justify-between rounded-lg border p-3 hover:bg-muted/40">
+                      <span><span className="font-medium">{row.playerName}</span><span className="block text-sm text-muted-foreground">{row.description} · {row.lastFailureMessage || "Payment failed"}</span></span>
+                      <span className="text-sm font-semibold">{pence(row.outstandingPence)}</span>
+                    </Link>
+                  ))}
+                </CardContent>
+              </Card>
             )}
             {dashboard.permissions.canViewFinance && (
               <Card className="lg:col-span-2">

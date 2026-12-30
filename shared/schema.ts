@@ -324,6 +324,7 @@ export const clubs = pgTable("clubs", {
   totalTeams: integer("total_teams").notNull().default(0),
   totalPlayers: integer("total_players").notNull().default(0),
   platformFeeBps: integer("platform_fee_bps").notNull().default(0),
+  membershipEntitlementGates: jsonb("membership_entitlement_gates").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
   // Null means trial membership does not expire. Scope is club-level.
   trialExpiryDays: integer("trial_expiry_days"),
   squadNumberMin: integer("squad_number_min").notNull().default(1),
@@ -910,6 +911,7 @@ export const payments = pgTable("payments", {
   id: varchar("id").primaryKey(),
   feeAssignmentId: varchar("fee_assignment_id"),
   memberFeeAssignmentId: varchar("member_fee_assignment_id").references(() => memberFeeAssignments.id, { onDelete: "set null" }),
+  membershipSubscriptionId: varchar("membership_subscription_id"),
   amount: integer("amount").notNull(), // In pence
   provider: varchar("provider").notNull(), // stripe, sumup, manual
   paymentMode: varchar("payment_mode").$type<PaymentMode>().notNull().default("test"),
@@ -927,7 +929,11 @@ export const payments = pgTable("payments", {
   stripeProcessingFeeAmount: integer("stripe_processing_fee_amount").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
-  check("payments_assignment_target_check", sql`(${table.feeAssignmentId} is not null) <> (${table.memberFeeAssignmentId} is not null)`),
+  check("payments_assignment_target_check", sql`(
+    (${table.feeAssignmentId} is not null)::int
+    + (${table.memberFeeAssignmentId} is not null)::int
+    + (${table.membershipSubscriptionId} is not null)::int
+  ) = 1`),
   check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
   check("payments_mode_check", sql`${table.paymentMode} in ('test', 'live')`),
   check("payments_charge_type_check", sql`${table.chargeType} is null or ${table.chargeType} in ('direct', 'destination')`),
@@ -1412,8 +1418,13 @@ export const membershipPaymentScheduleItems = pgTable(
     kind: varchar("kind").$type<"initial" | "recurring" | "bolt_on">().notNull(),
     description: varchar("description").notNull(),
     amountPence: integer("amount_pence").notNull(),
+    amountPaidPence: integer("amount_paid_pence").notNull().default(0),
     dueDate: timestamp("due_date").notNull(),
     status: varchar("status").$type<"pending" | "paid" | "overdue" | "cancelled">().notNull().default("pending"),
+    lastFailureAt: timestamp("last_failure_at"),
+    lastFailureMessage: varchar("last_failure_message"),
+    lastReminderSentAt: timestamp("last_reminder_sent_at"),
+    reminderCount: integer("reminder_count").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -1424,6 +1435,47 @@ export const membershipPaymentScheduleItems = pgTable(
     check("membership_payment_schedule_kind_check", sql`${table.kind} in ('initial', 'recurring', 'bolt_on')`),
     check("membership_payment_schedule_status_check", sql`${table.status} in ('pending', 'paid', 'overdue', 'cancelled')`),
     check("membership_payment_schedule_amount_check", sql`${table.amountPence} > 0`),
+    check("membership_payment_schedule_paid_check", sql`${table.amountPaidPence} >= 0 and ${table.amountPaidPence} <= ${table.amountPence}`),
+    check("membership_payment_schedule_reminder_check", sql`${table.reminderCount} >= 0`),
+  ],
+);
+
+export const membershipPaymentAllocations = pgTable(
+  "membership_payment_allocations",
+  {
+    id: varchar("id").primaryKey(),
+    paymentId: varchar("payment_id").notNull().references(() => payments.id, { onDelete: "cascade" }),
+    scheduleItemId: varchar("schedule_item_id").notNull().references(() => membershipPaymentScheduleItems.id, { onDelete: "restrict" }),
+    amountPence: integer("amount_pence").notNull(),
+    appliedAt: timestamp("applied_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_membership_payment_allocations_payment_item").on(table.paymentId, table.scheduleItemId),
+    index("IDX_membership_payment_allocations_item").on(table.scheduleItemId),
+    check("membership_payment_allocations_amount_check", sql`${table.amountPence} > 0`),
+  ],
+);
+
+export const membershipSavedPaymentMethods = pgTable(
+  "membership_saved_payment_methods",
+  {
+    id: varchar("id").primaryKey(),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    mode: varchar("mode").$type<PaymentMode>().notNull(),
+    stripeAccountId: varchar("stripe_account_id").notNull(),
+    stripeCustomerId: varchar("stripe_customer_id").notNull(),
+    stripePaymentMethodId: varchar("stripe_payment_method_id"),
+    consentGranted: boolean("consent_granted").notNull().default(false),
+    consentedAt: timestamp("consented_at"),
+    revokedAt: timestamp("revoked_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_membership_saved_payment_methods_user_club_mode").on(table.userId, table.clubId, table.mode),
+    check("membership_saved_payment_methods_mode_check", sql`${table.mode} in ('test', 'live')`),
   ],
 );
 
@@ -1456,6 +1508,29 @@ export const membershipSelectionSchema = z.object({
   boltOnIds: z.array(z.string().min(1)).max(20).default([]),
 });
 export const membershipChangeSchema = membershipSelectionSchema;
+export const membershipPayFirstSchema = z.object({
+  amountPence: z.number().int().positive().optional(),
+  saveForLater: z.boolean().default(false),
+  consentToFutureCharges: z.boolean().default(false),
+});
+export const membershipSavedCardSetupSchema = z.object({
+  clubId: z.string().min(1),
+  consentToFutureCharges: z.literal(true),
+});
+export const membershipSavedCardConfirmSchema = z.object({
+  clubId: z.string().min(1),
+  setupIntentId: z.string().min(1),
+});
+export const membershipCollectDueSchema = z.object({
+  clubId: z.string().min(1).optional(),
+});
+export const membershipEntitlementGatesSchema = z.object({
+  gates: z.record(z.string().trim().min(1).max(80), z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/)),
+});
+export const membershipMockPaySchema = z.object({
+  outcome: z.enum(["success", "failure"]).default("success"),
+  amountPence: z.number().int().positive().optional(),
+});
 
 export const adminReportTypeEnum = z.enum(["members", "registrations", "squad_numbers", "fees"]);
 export type AdminReportType = z.infer<typeof adminReportTypeEnum>;
@@ -1548,6 +1623,8 @@ export type MembershipBoltOnVersion = typeof membershipBoltOnVersions.$inferSele
 export type MembershipSubscription = typeof membershipSubscriptions.$inferSelect;
 export type MembershipSubscriptionBoltOn = typeof membershipSubscriptionBoltOns.$inferSelect;
 export type MembershipPaymentScheduleItem = typeof membershipPaymentScheduleItems.$inferSelect;
+export type MembershipPaymentAllocation = typeof membershipPaymentAllocations.$inferSelect;
+export type MembershipSavedPaymentMethod = typeof membershipSavedPaymentMethods.$inferSelect;
 export type AdminExportAudit = typeof adminExportAudits.$inferSelect;
 
 // Insert types

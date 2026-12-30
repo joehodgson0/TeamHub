@@ -37,6 +37,7 @@ import { getWebsiteOriginFromRequest } from "./websiteOrigins";
 import { registerRegistrationRoutes } from "./registrationRoutes";
 import { registerSquadNumberRoutes } from "./squadNumberRoutes";
 import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
+import { registerMembershipPaymentRoutes } from "./membershipPaymentRoutes";
 import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
 import { startPlayerRegistration } from "./services/registrationService";
 import { RegistrationError } from "./services/registrationErrors";
@@ -99,6 +100,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerRegistrationRoutes(app);
   registerSquadNumberRoutes(app);
   registerMembershipPackageRoutes(app);
+  registerMembershipPaymentRoutes(app);
   registerAdminDashboardRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
@@ -3380,6 +3382,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const assignment = assignments.memberAssignments.find((row) => row.assignment.id === payment.memberFeeAssignmentId);
             feeName = assignment?.fee.name || "Coach fee";
             playerName = "Coach";
+          } else if (payment.membershipSubscriptionId) {
+            const { membershipSubscriptions } = await import("@shared/schema");
+            const { db } = await import("./db");
+            const { eq } = await import("drizzle-orm");
+            const [subscription] = await db.select().from(membershipSubscriptions)
+              .where(eq(membershipSubscriptions.id, payment.membershipSubscriptionId));
+            if (subscription) {
+              const player = await storage.getPlayer(subscription.playerId);
+              const club = await storage.getClub(subscription.clubId);
+              feeName = subscription.purchasedTitle;
+              playerName = player?.name || "Unknown";
+              return {
+                ...payment,
+                feeName,
+                playerName,
+                clubName: club?.name || "Club",
+                packageTitle: subscription.purchasedTitle,
+                displayAmount: (payment.amount / 100).toFixed(2),
+              };
+            }
           }
 
           return {

@@ -27,6 +27,7 @@ import { storage } from "../storage";
 import { isAssignedCoach, isClubStaff, loadActor } from "./clubAccess";
 import { getRequiredConsentState } from "./consentService";
 import { getRegistrationReadiness } from "./registrationService";
+import { listClubMembershipPaymentFailures } from "./membershipPaymentService";
 
 export class AdminDashboardError extends Error {
   constructor(
@@ -379,6 +380,9 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       squadNumbers: financeOnlyQueues ? [] : squadQueue,
       events: financeOnlyQueues ? [] : eventQueue,
       fees: feeQueue,
+      membershipPaymentFailures: scope.canViewFinance
+        ? await listClubMembershipPaymentFailures(scope.clubId)
+        : [],
     },
     generatedAt: new Date().toISOString(),
   };

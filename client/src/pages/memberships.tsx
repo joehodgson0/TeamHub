@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import MembershipCheckoutPanel from "@/components/memberships/membership-checkout-panel";
 
 type Benefit = { key: string; label: string };
 type PackageOffer = {
@@ -64,8 +65,10 @@ type DashboardChild = {
     purchasedAllowCancel: boolean;
     purchasedAllowChange: boolean;
     boltOns: Array<{ purchasedTitle: string; purchasedPricePence: number }>;
-    schedule: Array<{ id: string; description: string; amountPence: number; dueDate: string; status: string }>;
+    schedule: Array<{ id: string; description: string; amountPence: number; amountPaidPence?: number; dueDate: string; status: string; lastFailureMessage?: string | null }>;
   } | null;
+  clubId?: string | null;
+  activeBenefits?: Array<{ key: string; label: string }>;
 };
 
 const emptyPackageForm = {
@@ -681,8 +684,13 @@ export default function MembershipsPage() {
                         Bolt-ons: {child.subscription.boltOns.map((boltOn) => boltOn.purchasedTitle).join(", ") || "None"}
                       </p>
                       <p data-testid={`parent-entitlements-${child.playerName}`}>
-                        Entitlements: {child.entitlements.join(", ") || "None"}
+                        Active benefits: {(child.activeBenefits?.map((benefit) => benefit.label).join(", ") || child.entitlements.join(", ")) || "None"}
                       </p>
+                      <MembershipCheckoutPanel
+                        playerId={child.playerId}
+                        clubId={child.clubId}
+                        subscription={child.subscription}
+                      />
                       <p className="text-sm">Pending balance {formatPenceAsGbp(child.subscription.pendingBalancePence)}</p>
                       <ul className="text-sm space-y-1" data-testid={`parent-schedule-${child.playerName}`}>
                         {child.subscription.schedule.map((item) => (

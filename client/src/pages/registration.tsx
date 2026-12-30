@@ -13,14 +13,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatPenceAsGbp } from "@/lib/money";
 import { registrationMissingLabel } from "@shared/registration-readiness";
 import MembershipReadinessPanel from "@/components/registration/membership-readiness-panel";
+import MembershipCheckoutPanel from "@/components/memberships/membership-checkout-panel";
 
 type PlayerRecord = Record<string, any>;
 
 function nextStepHref(playerId: string, missing: string[] | undefined): { href: string; label: string } {
   if (missing?.includes("forms")) return { href: "#registration-forms", label: "Complete player details" };
   if (missing?.includes("required_consent")) return { href: "#registration-consent", label: "Review club policies" };
-  if (missing?.includes("payment_schedule") || missing?.includes("initial_payment")) {
+  if (missing?.includes("payment_schedule")) {
     return { href: "#registration-membership", label: "Choose a membership package" };
+  }
+  if (missing?.includes("initial_payment")) {
+    return { href: "#registration-membership-payment", label: "Pay the first membership instalment" };
   }
   return { href: `/memberships?playerId=${encodeURIComponent(playerId)}`, label: "Review membership" };
 }
@@ -45,6 +49,10 @@ export default function RegistrationPage() {
   const policiesQuery = useQuery<any>({
     queryKey: ["/api/clubs", clubId, "policies"],
     enabled: Boolean(clubId),
+  });
+  const membershipsQuery = useQuery<any>({
+    queryKey: ["/api/memberships/mine"],
+    enabled: hasRole("parent") && Boolean(playerId),
   });
 
   const [draft, setDraft] = useState({
@@ -308,6 +316,16 @@ export default function RegistrationPage() {
           </Card>
         )}
       </div>
+      {hasRole("parent") && (
+        <div id="registration-membership-payment">
+          {(() => {
+            const child = membershipsQuery.data?.dashboard?.children?.find((row: any) => row.playerId === playerId);
+            return child?.subscription ? (
+              <MembershipCheckoutPanel playerId={playerId} clubId={child.clubId || clubId} subscription={child.subscription} />
+            ) : null;
+          })()}
+        </div>
+      )}
     </div>
   );
 }

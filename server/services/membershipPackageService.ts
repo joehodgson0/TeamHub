@@ -698,6 +698,21 @@ export async function getParentMembershipDashboard(actorUserId: string) {
               })),
           })
         : [],
+      activeBenefits: current
+        ? [
+            ...(current.purchasedBenefits || []),
+            ...((await db
+              .select()
+              .from(membershipSubscriptionBoltOns)
+              .where(eq(membershipSubscriptionBoltOns.subscriptionId, current.id)))
+              .filter((boltOn: { status: string }) => boltOn.status === "active")
+              .flatMap((boltOn: { purchasedTitle: string; purchasedBenefits: MembershipBenefitRecord[] | null; purchasedEntitlementKeys: string[] | null }) => (
+                boltOn.purchasedBenefits?.length
+                  ? boltOn.purchasedBenefits
+                  : (boltOn.purchasedEntitlementKeys || []).map((key) => ({ key, label: boltOn.purchasedTitle }))
+              ))),
+          ]
+        : [],
       history,
     });
   }

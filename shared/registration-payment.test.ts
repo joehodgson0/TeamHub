@@ -22,18 +22,38 @@ test("a confirmed membership package counts as a payment schedule even when lega
   assert.equal(state.packageTitle, "Soccer School");
 });
 
-test("a membership with no initial fee treats the initial payment as satisfied", () => {
+test("a membership with no initial fee still requires the first recurring instalment", () => {
   const state = unifyRegistrationPaymentState({
     membership: {
       title: "Termly training",
-      schedule: [{ kind: "recurring", status: "pending", amountPence: 9000 }],
+      schedule: [{ kind: "recurring", status: "pending", amountPence: 9000, dueDate: "2026-09-01T00:00:00.000Z" }],
     },
     legacyHasSchedule: false,
     legacyInitialPaid: false,
     legacyPendingBalancePence: 0,
   });
   assert.equal(state.hasPaymentSchedule, true);
+  assert.equal(state.initialPaymentPaid, false);
+  assert.equal(state.pendingBalancePence, 9000);
+});
+
+test("paying the start-day membership charges satisfies registration initial payment", () => {
+  const state = unifyRegistrationPaymentState({
+    membership: {
+      title: "Soccer School",
+      schedule: [
+        { kind: "initial", status: "paid", amountPence: 5000, amountPaidPence: 5000, dueDate: "2026-09-01T00:00:00.000Z" },
+        { kind: "recurring", status: "paid", amountPence: 3000, amountPaidPence: 3000, dueDate: "2026-09-01T00:00:00.000Z" },
+        { kind: "bolt_on", status: "paid", amountPence: 800, amountPaidPence: 800, dueDate: "2026-09-01T00:00:00.000Z" },
+        { kind: "recurring", status: "pending", amountPence: 3000, amountPaidPence: 0, dueDate: "2026-10-01T00:00:00.000Z" },
+      ],
+    },
+    legacyHasSchedule: false,
+    legacyInitialPaid: false,
+    legacyPendingBalancePence: 0,
+  });
   assert.equal(state.initialPaymentPaid, true);
+  assert.equal(state.pendingBalancePence, 3000);
 });
 
 test("legacy fee enrolment still satisfies the schedule when no membership package is selected", () => {
