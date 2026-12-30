@@ -31,8 +31,6 @@ export default function RegistrationPage() {
   const { toast } = useToast();
   const { hasRole, isClubManager, isAdmin } = useAuth();
   const isStaff = hasRole("coach") || hasRole("headCoach") || hasRole("secretary") || hasRole("welfareOfficer") || hasRole("director") || isClubManager || isAdmin;
-  const canViewMedical = hasRole("welfareOfficer") || isClubManager || isAdmin || hasRole("parent");
-  const canViewContact = canViewMedical || hasRole("coach") || hasRole("headCoach") || hasRole("secretary") || hasRole("parent");
   const [waiverReason, setWaiverReason] = useState("");
   const registrationQuery = useQuery<any>({
     queryKey: ["/api/registrations", playerId],
@@ -43,6 +41,8 @@ export default function RegistrationPage() {
     enabled: Boolean(playerId),
   });
   const player: PlayerRecord | undefined = registrationQuery.data?.player;
+  const canViewMedical = Boolean(player && ("doctorName" in player || "doctorPhone" in player || "additionalInformation" in player));
+  const canViewContact = Boolean(player && ("emergencyContacts" in player || "streetAddress1" in player || "dateOfBirth" in player));
   const clubId = registrationQuery.data?.registration?.clubId;
   const policiesQuery = useQuery<any>({
     queryKey: ["/api/clubs", clubId, "policies"],
