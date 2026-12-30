@@ -47,6 +47,19 @@ amend, release and carry numbers over. Numbers are unique per team and season.
 Apply `migrations/0009_squad_number_allocation.sql` with the other checked-in
 SQL migrations, or `npm run db:push` on a local database.
 
+## Targeted communications (FR-09)
+
+Signed-in members use `/messages` on both the TeamHub and TiDI websites.
+Club managers can send a general message, urgent alert, scheduled reminder or
+event-linked attendance request to the club, selected teams, specific children
+or families holding a membership package. Coaches can message only their
+assigned teams. The server resolves recipients and writes inbox, email and
+queued push delivery rows. Parents see unread messages in the inbox and never
+receive other families' contact details. Apply
+`migrations/0014_targeted_club_communications.sql` (or `npm run db:push`)
+before using the inbox. Push sending stays out of scope until mobile apps are
+enabled.
+
 ## Brand flag
 
 `VITE_BRAND=tidi` (set by `.env.tidi` when Vite runs with `--mode tidi`)

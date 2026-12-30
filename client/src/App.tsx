@@ -23,6 +23,7 @@ import Payments from "@/pages/payments";
 import PaymentSuccess from "@/pages/payment-success";
 import Dependents from "@/pages/dependents";
 import Posts from "@/pages/posts";
+import MessagesPage from "@/pages/messages";
 import Settings from "@/pages/settings";
 import AddDependent from "@/pages/add-dependent";
 import NotFound from "@/pages/not-found";
@@ -166,6 +167,7 @@ function Router() {
         <Route path="/memberships" component={MembershipsPage} />
         <Route path="/administration" component={AdministrationPage} />
         <Route path="/posts" component={Posts} />
+        <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
       </Switch>
