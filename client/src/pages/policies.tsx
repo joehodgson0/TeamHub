@@ -18,7 +18,7 @@ export default function PoliciesPage() {
   const params = new URLSearchParams(search);
   const focusPlayerId = params.get("playerId") || "";
   const clubId = params.get("clubId") || user?.activeClubId || user?.clubId || "";
-  const canManage = isClubManager || isAdmin;
+  const canManage = isClubManager || isAdmin || user?.roles?.includes("secretary");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [required, setRequired] = useState(true);

@@ -17,7 +17,7 @@ import {
   isSquadNumberInRange,
   listAvailableSquadNumbers,
 } from "@shared/squad-number-rules";
-import { canPromoteTeam, isClubStaff, loadActor } from "./clubAccess";
+import { actorHasClubPermission, canPromoteTeam, isClubStaff, isClubWideStaff, loadActor } from "./clubAccess";
 
 export class SquadNumberError extends Error {
   constructor(
@@ -92,7 +92,9 @@ async function loadTeamClub(teamId: string) {
 }
 
 async function actorCanManageTeam(actorUserId: string, teamId: string, clubId: string) {
-  return canPromoteTeam(actorUserId, teamId, clubId);
+  if (await canPromoteTeam(actorUserId, teamId, clubId)) return true;
+  const actor = await loadActor(actorUserId);
+  return isClubWideStaff(actor, clubId) && actorHasClubPermission(actor, clubId, "squad.manage");
 }
 
 async function actorCanViewTeam(actorUserId: string, teamId: string, clubId: string) {
@@ -233,7 +235,7 @@ export async function listSquadNumberTeamsForActor(actorUserId: string) {
   for (const child of children) teamIds.add(child.teamId);
 
   const clubId = actor.activeClubId || actor.clubId;
-  if (clubId && isClubStaff(actor, clubId)) {
+  if (clubId && (isClubStaff(actor, clubId) || (isClubWideStaff(actor, clubId) && actorHasClubPermission(actor, clubId, "squad.view")))) {
     const clubTeams = await storage.getTeamsByClubId(clubId);
     for (const team of clubTeams) teamIds.add(team.id);
   }

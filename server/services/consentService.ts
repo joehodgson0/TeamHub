@@ -17,11 +17,12 @@ import {
   type PlayerRegistration,
 } from "@shared/schema";
 import { outstandingConsentActions, requiredConsentSatisfied } from "@shared/consent-rules";
-import { canManageClub, isClubStaff, loadActor } from "./clubAccess";
+import { actorHasClubPermission, canManageClub, isClubStaff, isClubWideStaff, loadActor } from "./clubAccess";
 import { RegistrationError } from "./registrationErrors";
 
 async function requirePolicyManager(actorUserId: string, clubId: string) {
-  if (!(await canManageClub(actorUserId, clubId))) {
+  const actor = await loadActor(actorUserId);
+  if (!(await canManageClub(actorUserId, clubId)) && !actorHasClubPermission(actor, clubId, "policies.manage")) {
     throw new RegistrationError("Only authorised club staff can manage policies", 403);
   }
 }
@@ -38,7 +39,11 @@ async function assertCanViewPlayerConsent(playerId: string, actorUserId: string)
   const { player, team } = await getPlayerClub(playerId);
   if (await storage.isPlayerGuardian(player.id, actorUserId)) return { player, team };
   const actor = await loadActor(actorUserId);
-  if (isClubStaff(actor, team.clubId) || (actor?.roles?.includes("coach") && actor.teamIds?.includes(team.id))) {
+  if (
+    isClubStaff(actor, team.clubId)
+    || (isClubWideStaff(actor, team.clubId) && actorHasClubPermission(actor, team.clubId, "consent.view"))
+    || (actor?.roles?.includes("coach") && actor.teamIds?.includes(team.id))
+  ) {
     return { player, team };
   }
   throw new RegistrationError("You cannot view this child's consent records", 403);

@@ -13,7 +13,7 @@ import { useAuth } from "@/hooks/use-auth";
 export default function Dashboard() {
   const { user, hasRole } = useAuth();
   const [, setLocation] = useLocation();
-  const financeOnly = hasRole("finance") && !hasRole("coach") && !hasRole("parent") && !hasRole("admin") && !hasRole("clubManager");
+  const financeOnly = hasRole("finance") && !hasRole("coach") && !hasRole("parent") && !hasRole("admin") && !hasRole("clubManager") && !hasRole("secretary") && !hasRole("director") && !hasRole("welfareOfficer") && !hasRole("headCoach");
 
   useEffect(() => {
     if (financeOnly) setLocation("/administration");

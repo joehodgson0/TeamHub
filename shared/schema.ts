@@ -2,6 +2,7 @@ import { z } from "zod";
 import { pgTable, varchar, text, timestamp, integer, json, serial, boolean, index, jsonb, primaryKey, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { sql } from 'drizzle-orm';
+import { APP_ROLES, CLUB_MEMBERSHIP_ROLES, ASSIGNABLE_STAFF_ROLES } from "./staff-permissions";
 
 // Session storage table for Replit Auth
 export const sessions = pgTable(
@@ -21,13 +22,13 @@ export const userSchema = z.object({
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   profileImageUrl: z.string().optional(),
-  roles: z.array(z.enum(["coach", "parent", "admin", "clubManager", "finance"])).default([]),
+  roles: z.array(z.enum(APP_ROLES)).default([]),
   clubId: z.string().optional(),
   activeClubId: z.string().optional(),
   clubMemberships: z.array(z.object({
     clubId: z.string(),
     clubName: z.string(),
-    roles: z.array(z.enum(["coach", "parent", "clubManager"])),
+    roles: z.array(z.enum(CLUB_MEMBERSHIP_ROLES)),
   })).optional(),
   teamIds: z.array(z.string()).default([]),
   welcomeEmailSentAt: z.date().optional(),
@@ -35,8 +36,21 @@ export const userSchema = z.object({
   updatedAt: z.date().default(() => new Date()),
 });
 
-export const clubRoleEnum = z.enum(["coach", "parent", "clubManager"]);
+export const clubRoleEnum = z.enum(CLUB_MEMBERSHIP_ROLES);
 export type ClubRole = z.infer<typeof clubRoleEnum>;
+export const assignableStaffRoleEnum = z.enum(ASSIGNABLE_STAFF_ROLES);
+export type AssignableStaffRole = z.infer<typeof assignableStaffRoleEnum>;
+export const staffRoleAssignmentSchema = z.object({
+  email: z.string().trim().email().max(320).optional(),
+  userId: z.string().min(1).optional(),
+  role: assignableStaffRoleEnum,
+}).refine((value) => Boolean(value.email || value.userId), {
+  message: "Choose a club member by email",
+});
+export const staffRoleRemovalSchema = z.object({
+  userId: z.string().min(1),
+  role: assignableStaffRoleEnum,
+});
 
 export const clubManagerApplicationStatusEnum = z.enum(["pending", "approved", "rejected"]);
 export const clubManagerApplicationSchema = z.object({
@@ -292,7 +306,7 @@ export const users = pgTable("users", {
   firstName: varchar("first_name"), // For Replit Auth or traditional registration
   lastName: varchar("last_name"), // For Replit Auth or traditional registration
   profileImageUrl: varchar("profile_image_url"), // For Replit Auth
-  roles: json("roles").$type<("coach" | "parent" | "admin" | "clubManager" | "finance")[]>().notNull().default([]),
+  roles: json("roles").$type<Array<(typeof APP_ROLES)[number]>>().notNull().default([]),
   clubId: varchar("club_id"),
   activeClubId: varchar("active_club_id"),
   teamIds: json("team_ids").$type<string[]>().notNull().default([]),
@@ -416,6 +430,25 @@ export const clubMemberships = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.clubId] }),
     index("IDX_club_memberships_club").on(table.clubId),
+  ],
+);
+
+export const staffRoleAudits = pgTable(
+  "staff_role_audits",
+  {
+    id: varchar("id").primaryKey(),
+    actorUserId: varchar("actor_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    targetUserId: varchar("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    action: varchar("action").$type<"assign" | "remove">().notNull(),
+    role: varchar("role").$type<AssignableStaffRole>().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_staff_role_audits_club").on(table.clubId, table.createdAt),
+    index("IDX_staff_role_audits_target").on(table.targetUserId, table.createdAt),
+    check("staff_role_audits_action_check", sql`${table.action} in ('assign', 'remove')`),
+    check("staff_role_audits_role_check", sql`${table.role} in ('coach', 'headCoach', 'secretary', 'welfareOfficer', 'director', 'finance')`),
   ],
 );
 
@@ -1549,6 +1582,7 @@ export type MembershipSubscription = typeof membershipSubscriptions.$inferSelect
 export type MembershipSubscriptionBoltOn = typeof membershipSubscriptionBoltOns.$inferSelect;
 export type MembershipPaymentScheduleItem = typeof membershipPaymentScheduleItems.$inferSelect;
 export type AdminExportAudit = typeof adminExportAudits.$inferSelect;
+export type StaffRoleAudit = typeof staffRoleAudits.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;
