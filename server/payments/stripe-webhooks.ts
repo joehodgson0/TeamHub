@@ -9,6 +9,7 @@ import {
   getUncachableStripeClient,
 } from "../stripeClient";
 import { applyStripeRefundTotal, finalizeStripePayment } from "./stripe-connect-service";
+import { sendMembershipPaymentFailureAlert, settleVerifiedMembershipPayment } from "../services/membershipPaymentService";
 import { paymentIntentWebhookOutcome } from "./payment-rules";
 
 async function markPaymentFailed(paymentId?: string, stripeAccountId?: string) {
@@ -192,14 +193,26 @@ export async function processStripeConnectWebhook(payload: Buffer, signature: st
       const outcome = paymentIntentWebhookOutcome(event.type);
       if (outcome === "succeeded") {
         const charge = await directPaymentChargeDetails(stripe, intent.id, stripeAccountId);
-        await finalizeStripePayment({
-          paymentId,
-          providerPaymentId: intent.id,
-          receiptUrl: charge.receiptUrl,
-          stripeProcessingFeeAmount: charge.stripeProcessingFeeAmount,
-        });
+        if (payment.membershipSubscriptionId) {
+          await settleVerifiedMembershipPayment({
+            paymentId,
+            providerPaymentId: intent.id,
+            receiptUrl: charge.receiptUrl,
+            stripeProcessingFeeAmount: charge.stripeProcessingFeeAmount,
+          });
+        } else {
+          await finalizeStripePayment({
+            paymentId,
+            providerPaymentId: intent.id,
+            receiptUrl: charge.receiptUrl,
+            stripeProcessingFeeAmount: charge.stripeProcessingFeeAmount,
+          });
+        }
       } else if (outcome === "failed") {
         await markPaymentFailed(paymentId, stripeAccountId);
+        if (payment.membershipSubscriptionId) {
+          await sendMembershipPaymentFailureAlert(paymentId, "The card payment did not complete.");
+        }
       }
       break;
     }

@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
+import { startMembershipPaymentReminderService } from "./services/membershipPaymentReminderService";
 import { initializeStripeConnect } from "./stripeClient";
 import { TIDI_PRODUCTION_ORIGINS } from "@shared/brand";
 import * as fs from "fs";
@@ -265,6 +266,7 @@ function setupProductionBuild() {
     console.log('[startup] Routes registered successfully');
 
     startFeeReminderService();
+    startMembershipPaymentReminderService();
     console.log('[startup] Fee reminder background service started');
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {

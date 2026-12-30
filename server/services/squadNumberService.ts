@@ -260,6 +260,18 @@ export async function requestSquadNumber(input: {
   }
 
   const { team, club } = await loadTeamClub(player.teamId);
+  const { assertPlayerFeatureAccess } = await import("./membershipEntitlementService");
+  try {
+    await assertPlayerFeatureAccess({
+      actorUserId: input.actorUserId,
+      playerId: player.id,
+      clubId: club.id,
+      feature: "squad_numbers",
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "This child's membership does not include that benefit";
+    throw new SquadNumberError(message, 403);
+  }
   const min = club.squadNumberMin ?? DEFAULT_SQUAD_NUMBER_MIN;
   const max = club.squadNumberMax ?? DEFAULT_SQUAD_NUMBER_MAX;
   if (!isSquadNumberInRange(input.number, min, max)) {

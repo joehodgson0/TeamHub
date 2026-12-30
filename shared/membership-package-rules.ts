@@ -145,8 +145,8 @@ export function collectActiveEntitlementKeys(input: {
   return [...keys];
 }
 
-export function pendingBalancePence(items: Array<{ status: string; amountPence: number }>): number {
+export function pendingBalancePence(items: Array<{ status: string; amountPence: number; amountPaidPence?: number }>): number {
   return items
     .filter((item) => item.status === "pending" || item.status === "overdue")
-    .reduce((sum, item) => sum + item.amountPence, 0);
+    .reduce((sum, item) => sum + Math.max(0, item.amountPence - (item.amountPaidPence || 0)), 0);
 }

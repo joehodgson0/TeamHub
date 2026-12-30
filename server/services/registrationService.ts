@@ -235,6 +235,7 @@ export async function getRegistrationReadiness(playerId: string) {
         kind: item.kind,
         description: item.description,
         amountPence: item.amountPence,
+        amountPaidPence: item.amountPaidPence,
         dueDate: item.dueDate,
         status: item.status,
       })),
