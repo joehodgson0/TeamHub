@@ -24,7 +24,8 @@ import {
 import { getCurrentSeason, isSeasonLabel } from "@shared/season";
 import { db } from "../db";
 import { storage } from "../storage";
-import { isAssignedCoach, isClubStaff, loadActor } from "./clubAccess";
+import { actorHasClubPermission, canExportClubWelfare, isAssignedCoach, isClubStaff, isClubWideStaff, loadActor, membershipRolesForClub } from "./clubAccess";
+import { hasPermission } from "@shared/staff-permissions";
 import { getRequiredConsentState } from "./consentService";
 import { getRegistrationReadiness } from "./registrationService";
 import { listClubMembershipPaymentFailures } from "./membershipPaymentService";
@@ -91,7 +92,9 @@ function csvEscape(value: unknown): string {
 }
 
 function isFinanceOnly(actor: User, clubId: string): boolean {
-  return actor.roles?.includes("finance") === true
+  const roles = membershipRolesForClub(actor, clubId);
+  return hasPermission(roles, "fees.view")
+    && !hasPermission(roles, "registrations.view")
     && !isClubStaff(actor, clubId)
     && actor.roles?.includes("admin") !== true;
 }
@@ -115,22 +118,23 @@ async function resolveScope(
   if (!requestedClubId) throw new AdminDashboardError("Club scope is required", 400);
 
   const clubStaff = isClubStaff(actor, requestedClubId);
+  const clubWideStaff = isClubWideStaff(actor, requestedClubId) && actorHasClubPermission(actor, requestedClubId, "admin.dashboard");
   const financeOnly = isFinanceOnly(actor, requestedClubId)
     && (actor.clubId === requestedClubId || actor.activeClubId === requestedClubId || actorClubIds(actor).includes(requestedClubId));
   const assignedTeamIds = actor.teamIds || [];
   const coachInClub = actor.roles?.includes("coach") === true;
 
-  if (!clubStaff && !financeOnly && !coachInClub) {
+  if (!clubStaff && !clubWideStaff && !financeOnly && !coachInClub) {
     throw new AdminDashboardError("You cannot view administration records for this club", 403);
   }
 
   const clubTeams = await storage.getTeamsByClubId(requestedClubId);
-  if (clubTeams.length === 0 && !clubStaff && !financeOnly) {
+  if (clubTeams.length === 0 && !clubStaff && !clubWideStaff && !financeOnly) {
     throw new AdminDashboardError("You cannot view administration records for this club", 403);
   }
 
   let permittedTeams = clubTeams;
-  if (!clubStaff && !financeOnly) {
+  if (!clubStaff && !clubWideStaff && !financeOnly) {
     permittedTeams = clubTeams.filter((team) => isAssignedCoach(actor, team.id) || assignedTeamIds.includes(team.id));
     if (permittedTeams.length === 0) {
       throw new AdminDashboardError("You cannot view administration records for this club", 403);
@@ -151,8 +155,8 @@ async function resolveScope(
   const season = filters.season || getCurrentSeason();
   if (!isSeasonLabel(season)) throw new AdminDashboardError("Season must use the format 2026/27", 400);
 
-  const canViewFinance = clubStaff || financeOnly;
-  const canViewWelfare = clubStaff;
+  const canViewFinance = clubStaff || financeOnly || actorHasClubPermission(actor, requestedClubId, "fees.view");
+  const canViewWelfare = canExportClubWelfare(actor, requestedClubId);
   if (requestedScope === "welfare" && !canViewWelfare) {
     throw new AdminDashboardError("You cannot view welfare or medical records", 403);
   }
@@ -178,7 +182,7 @@ async function resolveScope(
     teams: permittedTeams,
     canViewFinance,
     canViewWelfare,
-    canExport: clubStaff || financeOnly || coachInClub,
+    canExport: clubStaff || clubWideStaff || financeOnly || coachInClub,
   };
 }
 
@@ -295,7 +299,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       teamId: player.teamId,
       teamName: teamName(scope, player.teamId),
       outstandingCount: records.outstandingByPlayer.get(player.id) || 0,
-      href: isClubStaff(scope.actor, scope.clubId)
+      href: actorHasClubPermission(scope.actor, scope.clubId, "policies.manage")
         ? `/policies?playerId=${encodeURIComponent(player.id)}&clubId=${encodeURIComponent(scope.clubId)}`
         : `/registration/${player.id}`,
     }));
@@ -341,7 +345,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
     : [];
 
   const permittedTeams = (await storage.getTeamsByClubId(scope.clubId))
-    .filter((team) => scope.actor.roles?.includes("clubManager") || scope.actor.roles?.includes("admin") || scope.actor.roles?.includes("finance")
+    .filter((team) => isClubWideStaff(scope.actor, scope.clubId) || scope.actor.roles?.includes("finance")
       || (scope.actor.teamIds || []).includes(team.id));
 
   return {

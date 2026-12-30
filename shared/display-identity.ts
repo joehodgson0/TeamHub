@@ -1,3 +1,5 @@
+import { STAFF_ROLE_LABELS, STAFF_ROLE_ORDER } from "./staff-permissions";
+
 export type DisplayUser = {
   firstName?: string | null;
   lastName?: string | null;
@@ -17,18 +19,8 @@ export function displayUserName(user: DisplayUser | null | undefined): string {
   return "Account";
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  clubManager: "Club manager",
-  coach: "Coach",
-  parent: "Parent",
-  finance: "Finance",
-  admin: "Admin",
-};
-
-const ROLE_ORDER = ["clubManager", "coach", "parent", "finance", "admin"] as const;
-
 export function displayRoleLabels(roles: string[] | null | undefined): string {
   if (!roles?.length) return "Member";
-  const labels = ROLE_ORDER.filter((role) => roles.includes(role)).map((role) => ROLE_LABELS[role]);
+  const labels = STAFF_ROLE_ORDER.filter((role) => roles.includes(role)).map((role) => STAFF_ROLE_LABELS[role]);
   return labels.length ? labels.join(" · ") : "Member";
 }

@@ -26,6 +26,7 @@
     "test:admin": "tsx --test server/services/admin-dashboard.integration.test.ts",
     "test:squad-numbers": "tsx --test shared/squad-number-rules.test.ts server/services/squad-number.integration.test.ts",
     "test:calendar": "tsx --test server/services/club-calendar.integration.test.ts",
+    "test:staff-roles": "tsx --test shared/staff-permissions.test.ts shared/display-identity.test.ts server/services/staff-roles.integration.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

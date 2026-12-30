@@ -39,6 +39,9 @@ import { registerSquadNumberRoutes } from "./squadNumberRoutes";
 import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
 import { registerMembershipPaymentRoutes } from "./membershipPaymentRoutes";
 import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
+import { registerStaffRoleRoutes } from "./staffRoleRoutes";
+import { actorHasClubPermission, canViewPlayerMedical, isClubWideStaff, loadActor, membershipRolesForClub } from "./services/clubAccess";
+import { minimisePlayerFields } from "@shared/staff-permissions";
 import { startPlayerRegistration } from "./services/registrationService";
 import { RegistrationError } from "./services/registrationErrors";
 import { filterEventsForUser, filterMatchResultsForUser, getVisibleEventForUser, listVisibleEventsForUser } from "./services/eventVisibilityService";
@@ -102,6 +105,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerMembershipPackageRoutes(app);
   registerMembershipPaymentRoutes(app);
   registerAdminDashboardRoutes(app);
+  registerStaffRoleRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
@@ -220,9 +224,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = await storage.getUser(userId);
     if (!user) return { error: "User not found" } as const;
     const existingMembership = user.clubMemberships?.find((membership) => membership.clubId === user.activeClubId);
+    const preservedStaffRoles = (existingMembership?.roles || []).filter((role) => role !== "coach" && role !== "parent");
     const roles = [
       ...parsed.data.roles,
-      ...(existingMembership?.roles.includes("clubManager") ? ["clubManager" as const] : []),
+      ...preservedStaffRoles,
     ];
     if (user.activeClubId) {
       await storage.upsertClubMembership(userId, user.activeClubId, roles);
@@ -1342,7 +1347,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const user = await storage.getUser(userId);
       const canManageAsCoach = Boolean(user?.roles?.includes("coach") && user.teamIds?.includes(existing.teamId));
-      if (!canManageAsCoach && !(await storage.isPlayerGuardian(id, userId))) {
+      const isGuardian = await storage.isPlayerGuardian(id, userId);
+      if (!canManageAsCoach && !isGuardian) {
         return res.status(403).json({ success: false, error: "You cannot edit this dependant" });
       }
 
@@ -1372,17 +1378,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (country !== undefined) updates.country = country;
       if (consentPhotograph !== undefined) updates.consentPhotograph = consentPhotograph;
       if (consentSocialMedia !== undefined) updates.consentSocialMedia = consentSocialMedia;
-      if (consentMedical !== undefined) updates.consentMedical = consentMedical;
-      if (additionalRequirements !== undefined) updates.additionalRequirements = additionalRequirements;
-      if (declaredLearningDisability !== undefined) updates.declaredLearningDisability = declaredLearningDisability;
-      if (additionalInformation !== undefined) updates.additionalInformation = additionalInformation;
-      if (doctorName !== undefined) updates.doctorName = doctorName;
-      if (doctorPhone !== undefined) updates.doctorPhone = doctorPhone;
-      if (doctorAddress !== undefined) updates.doctorAddress = doctorAddress;
+      const team = await storage.getTeam(existing.teamId);
+      const clubId = team?.clubId || user?.activeClubId || user?.clubId || "";
+      const canWriteMedical = isGuardian || canViewPlayerMedical(user, clubId);
+      if (canWriteMedical) {
+        if (consentMedical !== undefined) updates.consentMedical = consentMedical;
+        if (additionalRequirements !== undefined) updates.additionalRequirements = additionalRequirements;
+        if (declaredLearningDisability !== undefined) updates.declaredLearningDisability = declaredLearningDisability;
+        if (additionalInformation !== undefined) updates.additionalInformation = additionalInformation;
+        if (doctorName !== undefined) updates.doctorName = doctorName;
+        if (doctorPhone !== undefined) updates.doctorPhone = doctorPhone;
+        if (doctorAddress !== undefined) updates.doctorAddress = doctorAddress;
+      }
       if (emergencyContacts !== undefined) updates.emergencyContacts = emergencyContacts;
 
       const updated = await storage.updatePlayer(id, updates);
-      res.json({ success: true, player: updated });
+      res.json({
+        success: true,
+        player: updated
+          ? minimisePlayerFields(updated as unknown as Record<string, unknown>, membershipRolesForClub(user, clubId), { fullAccess: isGuardian })
+          : updated,
+      });
     } catch (error) {
       console.error("Update player error:", error);
       res.status(500).json({ success: false, error: "Failed to update player" });
@@ -1520,7 +1536,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const canViewTeamPlayers = Boolean(
         user && (
           (user.roles?.includes("coach") && user.teamIds?.includes(teamId)) ||
-          (user.roles?.includes("admin") && user.clubId === team.clubId)
+          (user.roles?.includes("admin") && user.clubId === team.clubId) ||
+          (isClubWideStaff(user, team.clubId) && actorHasClubPermission(user, team.clubId, "registrations.view"))
         ),
       );
       if (!canViewTeamPlayers) {
@@ -1529,9 +1546,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const players = await storage.getPlayersByTeamId(teamId);
       const trialistPlayerIds = new Set(await getTrialistPlayerIds(teamId));
+      const actor = user || await loadActor(userId);
       res.json({
         success: true,
-        players: players.map((player) => ({ ...player, isTrialist: trialistPlayerIds.has(player.id) })),
+        players: players.map((player) => ({
+          ...minimisePlayerFields(player as unknown as Record<string, unknown>, membershipRolesForClub(actor, team.clubId)),
+          isTrialist: trialistPlayerIds.has(player.id),
+        })),
       });
     } catch (error) {
       console.error("Get players by team error:", error);

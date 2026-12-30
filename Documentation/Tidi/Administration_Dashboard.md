@@ -45,7 +45,7 @@ or fees. Each file starts with the applied filters, field scope, generation
 timestamp, and row count.
 
 General and finance exports omit medical and welfare fields. Welfare exports are
-limited to club managers and club-scoped administrators.
+limited to welfare officers, club managers and club-scoped administrators.
 
 Every privileged export writes an `admin_export_audits` row with the actor, club,
 report type, filters, row count, and timestamp. The audit row does not store

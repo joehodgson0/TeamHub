@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { storage } from "../storage";
-import { canManageClub, isClubStaff, loadActor } from "./clubAccess";
+import { actorHasClubPermission, canManageClub, isClubStaff, loadActor } from "./clubAccess";
 import { listVisibleEventsForUser } from "./eventVisibilityService";
 import type { Event } from "@shared/schema";
 
@@ -79,7 +79,8 @@ async function userBelongsToClub(userId: string, clubId: string): Promise<boolea
 }
 
 async function requireClubManager(actorUserId: string, clubId: string) {
-  if (!(await canManageClub(actorUserId, clubId))) {
+  const actor = await loadActor(actorUserId);
+  if (!(await canManageClub(actorUserId, clubId)) && !actorHasClubPermission(actor, clubId, "events.manageClub")) {
     throw new ClubCalendarError("Only club managers can manage club-wide events", 403);
   }
 }

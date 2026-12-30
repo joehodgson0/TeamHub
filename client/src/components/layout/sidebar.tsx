@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { isTidiBrand } from "@/brand/product";
+import { canSeeNavItem } from "@shared/staff-permissions";
 import {
   LayoutDashboard,
   Building,
@@ -18,28 +19,30 @@ import {
   Hash,
   BadgePoundSterling,
   LayoutList,
+  UserCog,
 } from "lucide-react";
 
 const navigationItems = [
-  { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["coach", "parent"] },
-  { path: "/administration", label: "Administration", icon: LayoutList, roles: ["coach", "admin", "clubManager", "finance"] },
-  { path: "/club", label: "Club Admin", icon: Building, roles: ["admin"] },
-  { path: "/team", label: "Team", icon: Users, roles: ["coach", "parent"] },
-  { path: "/events", label: "Events", icon: Calendar, roles: ["coach", "parent", "clubManager"] },
-  { path: "/squad-numbers", label: "Squad numbers", icon: Hash, roles: ["coach", "parent", "clubManager", "admin"] },
-  { path: "/memberships", label: "Memberships", icon: BadgePoundSterling, roles: ["parent", "admin", "clubManager"] },
-  { path: "/fees", label: "Fees", icon: PoundSterling, roles: ["coach", "parent", "admin", "clubManager", "finance"] },
-  { path: "/payments", label: "Payments", icon: Receipt, roles: ["coach", "parent", "admin", "clubManager"] },
-  { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck, roles: ["coach", "parent", "admin", "clubManager"] },
-  { path: "/policies", label: "Policies", icon: FileText, roles: ["admin", "clubManager"] },
-  { path: "/dependents", label: "Dependents", icon: ClipboardList, roles: ["parent"] },
-  { path: "/posts", label: "Posts", icon: Megaphone, roles: ["coach", "parent"] },
-  { path: "/settings", label: "Settings", icon: Settings, roles: ["coach", "parent"] },
+  { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { path: "/administration", label: "Administration", icon: LayoutList },
+  { path: "/staff", label: "Staff roles", icon: UserCog },
+  { path: "/club", label: "Club Admin", icon: Building },
+  { path: "/team", label: "Team", icon: Users },
+  { path: "/events", label: "Events", icon: Calendar },
+  { path: "/squad-numbers", label: "Squad numbers", icon: Hash },
+  { path: "/memberships", label: "Memberships", icon: BadgePoundSterling },
+  { path: "/fees", label: "Fees", icon: PoundSterling },
+  { path: "/payments", label: "Payments", icon: Receipt },
+  { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck },
+  { path: "/policies", label: "Policies", icon: FileText },
+  { path: "/dependents", label: "Dependents", icon: ClipboardList },
+  { path: "/posts", label: "Posts", icon: Megaphone },
+  { path: "/settings", label: "Settings", icon: Settings },
 ];
 
 export default function Sidebar() {
   const [location, setLocation] = useLocation();
-  const { user, hasRole, switchActiveClub } = useAuth();
+  const { user, switchActiveClub } = useAuth();
 
   const isActive = (path: string) => {
     if (path === "/dashboard") {
@@ -80,7 +83,7 @@ export default function Sidebar() {
           </Button>
         )}
         {navigationItems
-          .filter((item) => item.roles.some(role => hasRole(role as "coach" | "parent" | "admin" | "clubManager" | "finance")))
+          .filter((item) => canSeeNavItem(item.path, user?.roles))
           .map((item) => {
           const Icon = item.icon;
           return (

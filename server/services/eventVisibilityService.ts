@@ -7,7 +7,7 @@ import {
   filterEventsForViewer,
   type MembershipVisibility,
 } from "@shared/trialist-event-access";
-import { isClubStaff, loadActor } from "./clubAccess";
+import { isClubStaff, isClubWideStaff, loadActor } from "./clubAccess";
 import type { Event } from "@shared/schema";
 
 async function registrationsByPlayerIds(playerIds: string[]) {
@@ -58,10 +58,10 @@ export async function buildViewer(userId: string) {
   const staffClubIds = new Set<string>([
     ...coachedClubIds,
     ...(user?.clubMemberships || [])
-      .filter((membership) => membership.roles.includes("clubManager") || membership.roles.includes("coach"))
+      .filter((membership) => membership.roles.includes("clubManager") || membership.roles.includes("coach") || membership.roles.includes("headCoach") || membership.roles.includes("secretary") || membership.roles.includes("welfareOfficer") || membership.roles.includes("director"))
       .map((membership) => membership.clubId),
   ]);
-  if (user && isClubStaff(user, user.activeClubId || user.clubId || "")) {
+  if (user && (isClubStaff(user, user.activeClubId || user.clubId || "") || isClubWideStaff(user, user.activeClubId || user.clubId || ""))) {
     staffClubIds.add(user.activeClubId || user.clubId || "");
   }
 
@@ -91,9 +91,9 @@ async function staffAccessForEvent(userId: string, event: { teamId?: string | nu
   if (event.teamId) {
     const team = await storage.getTeam(event.teamId);
     if (!team) return false;
-    return isClubStaff(user, team.clubId);
+    return isClubStaff(user, team.clubId) || isClubWideStaff(user, team.clubId);
   }
-  if (event.clubId) return isClubStaff(user, event.clubId);
+  if (event.clubId) return isClubStaff(user, event.clubId) || isClubWideStaff(user, event.clubId);
   return false;
 }
 
@@ -117,7 +117,7 @@ export async function listVisibleEventsForUser(userId: string): Promise<Event[]>
     ...(viewer.user?.teamIds || []),
     ...viewer.parentPlayers.map((player) => player.teamId),
   ]);
-  if (viewer.user && isClubStaff(viewer.user, viewer.user.activeClubId || viewer.user.clubId || "")) {
+  if (viewer.user && (isClubStaff(viewer.user, viewer.user.activeClubId || viewer.user.clubId || "") || isClubWideStaff(viewer.user, viewer.user.activeClubId || viewer.user.clubId || ""))) {
     const clubTeams = await storage.getTeamsByClubId(viewer.user.activeClubId || viewer.user.clubId || "");
     for (const team of clubTeams) teamIds.add(team.id);
   }

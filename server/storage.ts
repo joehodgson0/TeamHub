@@ -1,4 +1,5 @@
 import { users, clubs, clubMemberships, teams, players, playerGuardians, events, posts, matchResults, fees, feeAssignments, payments, feeSchedules, feeEnrollments, type User, type UpsertUser, type Club, type Team, type Player, type Event, type Post, type MatchResult, type InsertClub, type InsertTeam, type InsertPlayer, type InsertEvent, type InsertPost, type InsertMatchResult, type Fee, type InsertFee, type FeeAssignment, type InsertFeeAssignment, type Payment, type InsertPayment, type FeeSchedule, type InsertFeeSchedule, type FeeEnrollment, type InsertFeeEnrollment, type ClubRole, type ClubMembership } from "@shared/schema";
+import { isClubWideStaffRole } from "@shared/staff-permissions";
 import { db } from "./db";
 import { eq, and, gt, inArray, or, isNull, lt, lte, sql } from "drizzle-orm";
 import { dependentDateKey, isSameDependentIdentity, normalizeDependentName } from "./services/dependentIdentity";
@@ -185,12 +186,15 @@ export class DatabaseStorage implements IStorage {
 
       if (activeMembershipRoles) {
         roles = [...activeMembershipRoles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
-        if (user.roles?.includes("finance")) {
+        if (user.roles?.includes("finance") || activeMembershipRoles.includes("finance")) {
           roles = [...new Set([...roles, "finance"])];
         }
-        if (activeMembershipRoles.includes("clubManager")) {
-          // A club manager receives coach-level tools only inside the selected club.
+        const clubWideStaff = activeMembershipRoles.some((role) => isClubWideStaffRole(role));
+        if (activeMembershipRoles.includes("clubManager") || activeMembershipRoles.includes("headCoach")) {
+          // Club managers and head coaches receive coach-level tools only inside the selected club.
           roles = [...new Set([...roles, "coach"])];
+        }
+        if (clubWideStaff) {
           teamIds = (await db.select({ id: teams.id }).from(teams).where(eq(teams.clubId, activeClubId)))
             .map((team) => team.id);
         }
