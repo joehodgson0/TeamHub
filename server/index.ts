@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
+import { startMessagingDeliveryService } from "./services/messagingService";
 import { startMembershipPaymentReminderService } from "./services/membershipPaymentReminderService";
 import { initializeStripeConnect } from "./stripeClient";
 import { TIDI_PRODUCTION_ORIGINS } from "@shared/brand";
@@ -268,6 +269,9 @@ function setupProductionBuild() {
     startFeeReminderService();
     startMembershipPaymentReminderService();
     console.log('[startup] Fee reminder background service started');
+
+    startMessagingDeliveryService();
+    console.log('[startup] Messaging delivery background service started');
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

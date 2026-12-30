@@ -3,12 +3,15 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { isTidiBrand } from "@/brand/product";
+import { useQuery } from "@tanstack/react-query";
+import { Badge } from "@/components/ui/badge";
 import { canSeeNavItem } from "@shared/staff-permissions";
 import {
   LayoutDashboard,
   Building,
   Calendar,
   Megaphone,
+  Inbox,
   Settings,
   PoundSterling,
   Receipt,
@@ -37,12 +40,18 @@ const navigationItems = [
   { path: "/policies", label: "Policies", icon: FileText },
   { path: "/dependents", label: "Dependents", icon: ClipboardList },
   { path: "/posts", label: "Posts", icon: Megaphone },
+  { path: "/messages", label: "Messages", icon: Inbox },
   { path: "/settings", label: "Settings", icon: Settings },
 ];
 
 export default function Sidebar() {
   const [location, setLocation] = useLocation();
   const { user, switchActiveClub } = useAuth();
+  const unreadQuery = useQuery<{ success: boolean; unreadCount: number }>({
+    queryKey: ["/api/messages/unread-count"],
+    enabled: Boolean(user),
+  });
+  const unreadCount = unreadQuery.data?.unreadCount ?? 0;
 
   const isActive = (path: string) => {
     if (path === "/dashboard") {
@@ -99,6 +108,9 @@ export default function Sidebar() {
             >
               <Icon className="w-4 h-4 mr-3" />
               {item.label}
+              {item.path === "/messages" && unreadCount > 0 && (
+                <Badge className="ml-auto" data-testid="badge-unread-count">{unreadCount}</Badge>
+              )}
             </Button>
           );
         })}

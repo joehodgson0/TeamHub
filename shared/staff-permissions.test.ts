@@ -6,6 +6,7 @@ import {
   CONTACT_PLAYER_FIELDS,
   canAssignStaffRoles,
   canExportWelfare,
+  canSendClubMessageAudience,
   canViewMedicalFields,
   minimisePlayerFields,
   permissionsForRoles,
@@ -91,6 +92,24 @@ test("a welfare officer receives medical and contact fields", () => {
   assert.equal(visible.doctorName, "Dr Hidden Asthma");
   assert.equal(visible.streetAddress1, "14 Hidden Lane");
   assert.deepEqual(visible.emergencyContacts, medicalPlayer.emergencyContacts);
+});
+
+test("staff messaging audiences follow the shared permission matrix", () => {
+  assert.equal(canSendClubMessageAudience(["secretary"], "club"), true);
+  assert.equal(canSendClubMessageAudience(["secretary"], "package"), true);
+  assert.equal(canSendClubMessageAudience(["headCoach"], "teams"), true);
+  assert.equal(canSendClubMessageAudience(["headCoach"], "children"), true);
+  assert.equal(canSendClubMessageAudience(["headCoach"], "club"), false);
+  assert.equal(canSendClubMessageAudience(["welfareOfficer"], "children"), true);
+  assert.equal(canSendClubMessageAudience(["welfareOfficer"], "package"), false);
+  assert.equal(canSendClubMessageAudience(["director"], "club"), true);
+  assert.equal(canSendClubMessageAudience(["director"], "children"), false);
+  assert.equal(canSendClubMessageAudience(["finance"], "package"), true);
+  assert.equal(canSendClubMessageAudience(["finance"], "club"), false);
+  assert.equal(canSendClubMessageAudience(["coach"], "teams"), true);
+  assert.equal(canSendClubMessageAudience(["coach"], "club"), false);
+  assert.equal(canSendClubMessageAudience(["parent"], "teams"), false);
+  assert.equal(canSendClubMessageAudience(["clubManager"], "package"), true);
 });
 
 test("finance staff cannot open registration medical records through the matrix", () => {
