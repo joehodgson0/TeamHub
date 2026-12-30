@@ -150,6 +150,12 @@ export function isManagedStripeWebhookReady(): boolean {
   return managedWebhookReady;
 }
 
+export function getStripeConnectWebhookSecret(mode = getConfiguredStripeMode()): string | null {
+  if (mode === "disabled") return null;
+  const secret = process.env[`STRIPE_CONNECT_WEBHOOK_SECRET_${mode.toUpperCase()}`]?.trim();
+  return secret || null;
+}
+
 export async function getUncachableStripeClient(): Promise<Stripe> {
   const { secretKey } = await getStripeCredentials();
   return new Stripe(secretKey);
@@ -163,6 +169,7 @@ export async function getStripePublicConfig() {
     return {
       enabled: false,
       mode,
+      connectWebhookReady: false,
       mockEnabled,
       publishableKey: null,
       applePayMerchantId: null,
@@ -173,22 +180,27 @@ export async function getStripePublicConfig() {
 
   try {
     const credentials = await getStripeCredentials();
-    const enabled = Boolean(credentials.publishableKey && managedWebhookReady);
+    const connectWebhookReady = Boolean(getStripeConnectWebhookSecret(mode));
+    const enabled = Boolean(credentials.publishableKey && managedWebhookReady && connectWebhookReady);
     return {
       enabled,
       mode,
+      connectWebhookReady,
       mockEnabled,
       publishableKey: enabled ? credentials.publishableKey : null,
       applePayMerchantId: process.env.APPLE_PAY_MERCHANT_ID || null,
       googlePayEnabled: true,
       message: enabled
         ? null
-        : "Stripe needs a publishable key and webhook configuration before checkout can be enabled.",
+        : !connectWebhookReady
+          ? "Stripe Connect webhook setup is required before checkout can be enabled."
+          : "Stripe needs a publishable key and webhook configuration before checkout can be enabled.",
     };
   } catch {
     return {
       enabled: false,
       mode,
+      connectWebhookReady: false,
       mockEnabled,
       publishableKey: null,
       applePayMerchantId: null,

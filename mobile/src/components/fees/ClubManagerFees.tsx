@@ -151,15 +151,19 @@ export default function ClubManagerFees({ clubId }: { clubId: string }) {
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Club fee controls</Text>
-      <Text style={styles.caption}>Set parent, coach, midweek, and custom fees. Stripe securely handles payments and club bank details.</Text>
+      <Text style={styles.caption}>Set parent, coach, midweek, and custom fees. Payments go to the club’s Stripe account; the club pays Stripe fees, and TeamHub receives only its configured commission.</Text>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Club payouts with Stripe</Text>
         {payoutQuery.isLoading ? <Text style={styles.muted}>Checking Stripe setup…</Text> : payoutQuery.isError ? <Text style={styles.error}>Could not load Stripe payout setup.</Text> : <>
-          <Text style={styles.muted}>{payoutAccount?.ready ? 'Payouts ready' : payoutAccount?.connected ? 'Setup in progress' : 'Not connected'}{payoutAccount?.mode ? ` · ${payoutAccount.mode} mode` : ''}</Text>
-          {payoutAccount?.connected && !payoutAccount.ready && <Text style={styles.helper}>Finish Stripe identity and payout verification to accept fees.</Text>}
+          <Text style={styles.muted}>{payoutAccount?.reOnboardingRequired ? 'New Stripe setup required' : payoutAccount?.ready ? 'Payouts ready' : payoutAccount?.connected ? 'Setup in progress' : 'Not connected'}{payoutAccount?.mode ? ` · ${payoutAccount.mode} mode` : ''}</Text>
+          {payoutAccount?.reOnboardingRequired
+            ? <Text style={styles.helper}>The previous Stripe setup can’t use the club-paid fee model. Complete new Stripe onboarding; previous payments remain linked to the old account.</Text>
+            : payoutAccount?.connected && !payoutAccount.ready
+              ? <Text style={styles.helper}>Finish Stripe identity and payout verification to accept fees.</Text>
+              : null}
         </>}
         <TouchableOpacity style={[styles.primaryButton, connectStripe.isPending && styles.disabled]} disabled={connectStripe.isPending} onPress={() => connectStripe.mutate()}>
-          <Text style={styles.primaryText}>{connectStripe.isPending ? 'Opening Stripe…' : payoutAccount?.ready ? 'Manage Stripe account' : payoutAccount?.connected ? 'Continue Stripe setup' : 'Connect Stripe'}</Text>
+          <Text style={styles.primaryText}>{connectStripe.isPending ? 'Opening Stripe…' : payoutAccount?.ready ? 'Manage Stripe account' : payoutAccount?.reOnboardingRequired ? 'Set up new Stripe account' : payoutAccount?.connected ? 'Continue Stripe setup' : 'Connect Stripe'}</Text>
         </TouchableOpacity>
         {connectStripe.isError ? <Text style={styles.error}>{connectStripe.error.message}</Text> : null}
       </View>
