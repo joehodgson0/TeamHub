@@ -60,6 +60,11 @@ type Fixture = {
   coachA2: string;
   managerA: string;
   managerB: string;
+  headCoachA: string;
+  secretaryA: string;
+  welfareA: string;
+  directorA: string;
+  financeA: string;
   childA1: string;
   childA1Trialist: string;
   childA2: string;
@@ -84,6 +89,11 @@ const ids = {
   coachA2: `user_${randomUUID()}`,
   managerA: `user_${randomUUID()}`,
   managerB: `user_${randomUUID()}`,
+  headCoachA: `user_${randomUUID()}`,
+  secretaryA: `user_${randomUUID()}`,
+  welfareA: `user_${randomUUID()}`,
+  directorA: `user_${randomUUID()}`,
+  financeA: `user_${randomUUID()}`,
 };
 
 async function insertUser(
@@ -104,7 +114,10 @@ async function insertUser(
     activeClubId: clubId,
     teamIds,
   });
-  const membershipRoles = roles.filter((role) => role === "coach" || role === "parent" || role === "clubManager");
+  const membershipRoles = roles.filter((role) =>
+    role === "coach" || role === "parent" || role === "clubManager" || role === "headCoach"
+    || role === "secretary" || role === "welfareOfficer" || role === "director" || role === "finance"
+  );
   if (membershipRoles.length > 0) {
     await db.insert(clubMemberships).values({
       userId: id,
@@ -142,6 +155,11 @@ async function seed(): Promise<Fixture> {
   await insertUser(ids.coachA2, `coach-a2-${ids.coachA2}@example.test`, ["coach"], ids.clubA, [ids.teamA2]);
   await insertUser(ids.managerA, `manager-a-${ids.managerA}@example.test`, ["clubManager"], ids.clubA);
   await insertUser(ids.managerB, `manager-b-${ids.managerB}@example.test`, ["clubManager"], ids.clubB);
+  await insertUser(ids.headCoachA, `head-coach-a-${ids.headCoachA}@example.test`, ["headCoach"], ids.clubA);
+  await insertUser(ids.secretaryA, `secretary-a-${ids.secretaryA}@example.test`, ["secretary"], ids.clubA);
+  await insertUser(ids.welfareA, `welfare-a-${ids.welfareA}@example.test`, ["welfareOfficer"], ids.clubA);
+  await insertUser(ids.directorA, `director-a-${ids.directorA}@example.test`, ["director"], ids.clubA);
+  await insertUser(ids.financeA, `finance-a-${ids.financeA}@example.test`, ["finance"], ids.clubA);
 
   const childA1 = await startPlayerRegistration({
     parentUserId: ids.parentA,
@@ -278,6 +296,11 @@ async function seed(): Promise<Fixture> {
     coachA2: ids.coachA2,
     managerA: ids.managerA,
     managerB: ids.managerB,
+    headCoachA: ids.headCoachA,
+    secretaryA: ids.secretaryA,
+    welfareA: ids.welfareA,
+    directorA: ids.directorA,
+    financeA: ids.financeA,
     childA1: childA1.player.id,
     childA1Trialist: childA1Trialist.player.id,
     childA2: childA2.player.id,
@@ -577,4 +600,231 @@ test("sender audit records who sent the message without storing family emails", 
   assert.equal(JSON.stringify(senderView).includes(fixture.parentAEmail), false);
   assert.equal(senderView?.policyId, fixture.policyA);
   assert.equal(senderView?.linkUrl, "https://example.test/kit");
+});
+
+function isForbidden(error: unknown) {
+  return error instanceof MessagingError && error.statusCode === 403;
+}
+
+test("a secretary can send club, team, child and package messages and attach a policy", async () => {
+  const clubSend = await sendClubMessage({
+    actorUserId: fixture.secretaryA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Secretary club note",
+    body: "Registration evening is Thursday.",
+    audienceType: "club",
+    policyId: fixture.policyA,
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === clubSend.id), true);
+
+  const teamSend = await sendClubMessage({
+    actorUserId: fixture.secretaryA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Secretary team note",
+    body: "U10 photos are on Friday.",
+    audienceType: "teams",
+    teamIds: [fixture.teamA1],
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === teamSend.id), true);
+
+  const childSend = await sendClubMessage({
+    actorUserId: fixture.secretaryA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Secretary child note",
+    body: "Please return Ava's form.",
+    audienceType: "children",
+    playerIds: [fixture.childA1],
+  });
+  const childRecipients = (await db.select().from(clubMessageRecipients).where(eq(clubMessageRecipients.messageId, childSend.id)))
+    .map((row) => row.userId)
+    .sort();
+  assert.deepEqual(childRecipients, [fixture.parentA, fixture.secondGuardianA].sort());
+
+  const packageSend = await sendClubMessage({
+    actorUserId: fixture.secretaryA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Secretary package note",
+    body: "Gold membership workshop.",
+    audienceType: "package",
+    packageId: fixture.packageA,
+  });
+  assert.deepEqual(
+    (await db.select().from(clubMessageRecipients).where(eq(clubMessageRecipients.messageId, packageSend.id))).map((row) => row.userId),
+    [fixture.parentPackage],
+  );
+});
+
+test("a head coach can message any club team and specific children, but not the whole club or a package", async () => {
+  const teamSend = await sendClubMessage({
+    actorUserId: fixture.headCoachA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Head coach futsal note",
+    body: "Futsal starts at 18:00.",
+    audienceType: "teams",
+    teamIds: [fixture.teamA2],
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === teamSend.id), true);
+
+  const childSend = await sendClubMessage({
+    actorUserId: fixture.headCoachA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Head coach child note",
+    body: "Cara is in the development group.",
+    audienceType: "children",
+    playerIds: [fixture.childA2],
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === childSend.id), true);
+
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.headCoachA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Head coach club note",
+      body: "Should not send.",
+      audienceType: "club",
+    }),
+    isForbidden,
+  );
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.headCoachA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Head coach package note",
+      body: "Should not send.",
+      audienceType: "package",
+      packageId: fixture.packageA,
+    }),
+    isForbidden,
+  );
+});
+
+test("a welfare officer can message the club, a team and a child, but not a membership package", async () => {
+  const clubSend = await sendClubMessage({
+    actorUserId: fixture.welfareA,
+    clubId: fixture.clubA,
+    kind: "urgent",
+    title: "Welfare club notice",
+    body: "Please review the updated safeguarding contact route.",
+    audienceType: "club",
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === clubSend.id), true);
+
+  await sendClubMessage({
+    actorUserId: fixture.welfareA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Welfare child notice",
+    body: "Please contact the welfare officer.",
+    audienceType: "children",
+    playerIds: [fixture.childA1],
+  });
+
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.welfareA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Welfare package note",
+      body: "Should not send.",
+      audienceType: "package",
+      packageId: fixture.packageA,
+    }),
+    isForbidden,
+  );
+});
+
+test("a director can send club and team messages, but not child or package messages", async () => {
+  const clubSend = await sendClubMessage({
+    actorUserId: fixture.directorA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Director club note",
+    body: "The AGM is next month.",
+    audienceType: "club",
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === clubSend.id), true);
+
+  await sendClubMessage({
+    actorUserId: fixture.directorA,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Director team note",
+    body: "U10 photos moved.",
+    audienceType: "teams",
+    teamIds: [fixture.teamA1],
+  });
+
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.directorA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Director child note",
+      body: "Should not send.",
+      audienceType: "children",
+      playerIds: [fixture.childA1],
+    }),
+    isForbidden,
+  );
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.directorA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Director package note",
+      body: "Should not send.",
+      audienceType: "package",
+      packageId: fixture.packageA,
+    }),
+    isForbidden,
+  );
+});
+
+test("finance staff can message families on a membership package and cannot send club-wide", async () => {
+  const packageSend = await sendClubMessage({
+    actorUserId: fixture.financeA,
+    clubId: fixture.clubA,
+    kind: "reminder",
+    title: "Package payment reminder",
+    body: "The next instalment is due on Friday.",
+    audienceType: "package",
+    packageId: fixture.packageA,
+    scheduledAt: new Date(Date.now() - 1000),
+  });
+  assert.deepEqual(
+    (await db.select().from(clubMessageRecipients).where(eq(clubMessageRecipients.messageId, packageSend.id))).map((row) => row.userId),
+    [fixture.parentPackage],
+  );
+
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.financeA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Finance club note",
+      body: "Should not send.",
+      audienceType: "club",
+    }),
+    isForbidden,
+  );
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.financeA,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Finance child note",
+      body: "Should not send.",
+      audienceType: "children",
+      playerIds: [fixture.childA1],
+    }),
+    isForbidden,
+  );
 });

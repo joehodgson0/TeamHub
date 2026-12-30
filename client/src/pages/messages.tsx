@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { canSendAnyClubMessage } from "@shared/staff-permissions";
 
 type InboxItem = {
   id: string;
@@ -65,9 +66,9 @@ function formatWhen(value: string | null) {
 }
 
 export default function MessagesPage() {
-  const { user, isClubManager, isAdmin, hasRole } = useAuth();
+  const { user } = useAuth();
   const { toast } = useToast();
-  const canCompose = isClubManager || isAdmin || hasRole("coach");
+  const canCompose = canSendAnyClubMessage(user?.roles);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<"inbox" | "sent" | "compose">(canCompose ? "inbox" : "inbox");
 
@@ -257,7 +258,7 @@ function ComposeForm({
   const { toast } = useToast();
   const [kind, setKind] = useState<InboxItem["kind"]>("general");
   const [audienceType, setAudienceType] = useState<"club" | "teams" | "children" | "package">(
-    options.canSendClubWide ? "club" : "teams",
+    options.canSendClubWide ? "club" : options.teams.length > 0 ? "teams" : options.canTargetChildren ? "children" : "package",
   );
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

@@ -36,7 +36,13 @@ import {
   type Team,
   type User,
 } from "@shared/schema";
-import { isAssignedCoach, isClubStaff, loadActor } from "./clubAccess";
+import {
+  canAttachMessagePolicy,
+  canSendAnyClubMessage,
+  canSendClubMessageAudience,
+  isClubWideStaffRole,
+} from "@shared/staff-permissions";
+import { isAssignedCoach, isClubStaff, isClubWideStaff, loadActor, membershipRolesForClub } from "./clubAccess";
 
 const DELIVERY_CHANNELS = ["inbox", "email", "push"] as const;
 const CURRENT_SUBSCRIPTION_STATUSES = ["active", "paused", "cancel_pending"] as const;
@@ -91,9 +97,19 @@ export type SentMessageSummary = MessageView & {
 };
 
 function senderRoleFor(actor: User, clubId: string): string {
-  if (isClubStaff(actor, clubId)) return actor.roles?.includes("admin") ? "admin" : "clubManager";
-  if (actor.roles?.includes("coach")) return "coach";
-  return actor.roles?.[0] || "staff";
+  const roles = membershipRolesForClub(actor, clubId);
+  const preferred = ["admin", "clubManager", "director", "secretary", "welfareOfficer", "headCoach", "finance", "coach"];
+  return preferred.find((role) => roles.includes(role)) || roles[0] || "staff";
+}
+
+function actorMessageRoles(actor: User, clubId: string): string[] {
+  return membershipRolesForClub(actor, clubId);
+}
+
+function canMessageClubTeam(actor: User, clubId: string, teamId: string): boolean {
+  if (!canSendClubMessageAudience(actorMessageRoles(actor, clubId), "teams")) return false;
+  if (isClubWideStaff(actor, clubId) || isClubStaff(actor, clubId)) return true;
+  return isAssignedCoach(actor, teamId);
 }
 
 function displayName(user: { firstName?: string | null; lastName?: string | null; email?: string | null }): string {
@@ -181,14 +197,14 @@ async function clubStaffUserIds(clubId: string): Promise<string[]> {
   const memberships: ClubMembership[] = await db.select().from(clubMemberships).where(eq(clubMemberships.clubId, clubId));
   const ids = new Set<string>();
   for (const membership of memberships) {
-    if (membership.roles.includes("clubManager") || membership.roles.includes("coach")) {
+    if (membership.roles.some((role) => role === "coach" || isClubWideStaffRole(role) || role === "finance")) {
       ids.add(membership.userId);
     }
   }
   const clubUsers: User[] = await db.select().from(users);
   for (const user of clubUsers) {
     if ((user.clubId === clubId || user.activeClubId === clubId) && (
-      user.roles?.includes("clubManager") || user.roles?.includes("admin") || user.roles?.includes("finance") || user.roles?.includes("coach")
+      user.roles?.some((role) => role === "coach" || role === "admin" || role === "finance" || isClubWideStaffRole(role))
     )) {
       ids.add(user.id);
     }
@@ -197,19 +213,19 @@ async function clubStaffUserIds(clubId: string): Promise<string[]> {
 }
 
 async function authorizeSend(actor: User, clubId: string, input: SendClubMessage) {
-  const manager = isClubStaff(actor, clubId);
-  if (manager) return;
-
-  if (!actor.roles?.includes("coach")) {
+  const roles = actorMessageRoles(actor, clubId);
+  if (!canSendAnyClubMessage(roles)) {
     throw new MessagingError("You cannot send club messages", 403);
   }
-  if (input.audienceType !== "teams") {
-    throw new MessagingError("Coaches can message only their assigned teams", 403);
+  if (!canSendClubMessageAudience(roles, input.audienceType)) {
+    throw new MessagingError("You cannot send to that audience", 403);
   }
-  const teamIds = input.teamIds || [];
-  await assertTeamsInClub(clubId, teamIds);
-  if (teamIds.some((teamId) => !isAssignedCoach(actor, teamId))) {
-    throw new MessagingError("Coaches can message only their assigned teams", 403);
+  if (input.audienceType === "teams") {
+    const teamIds = input.teamIds || [];
+    await assertTeamsInClub(clubId, teamIds);
+    if (teamIds.some((teamId) => !canMessageClubTeam(actor, clubId, teamId))) {
+      throw new MessagingError("Coaches can message only their assigned teams", 403);
+    }
   }
 }
 
@@ -463,7 +479,9 @@ export async function sendClubMessage(params: SendClubMessage & { actorUserId: s
   if (params.policyId) {
     const [policy] = await db.select().from(clubPolicies).where(eq(clubPolicies.id, params.policyId)).limit(1);
     if (!policy || policy.clubId !== clubId) throw new MessagingError("Policy document not found", 404);
-    if (!isClubStaff(actor, clubId)) throw new MessagingError("Only club managers can attach policy documents", 403);
+    if (!canAttachMessagePolicy(actorMessageRoles(actor, clubId))) {
+      throw new MessagingError("You cannot attach policy documents", 403);
+    }
   }
 
   let eventType: string | null = null;
@@ -472,7 +490,10 @@ export async function sendClubMessage(params: SendClubMessage & { actorUserId: s
     if (!event) throw new MessagingError("Event not found", 404);
     const eventClubId = event.clubId || (event.teamId ? (await db.select().from(teams).where(eq(teams.id, event.teamId)).limit(1))[0]?.clubId : null);
     if (eventClubId !== clubId) throw new MessagingError("Event is outside this club", 403);
-    if (!isClubStaff(actor, clubId) && event.teamId && !isAssignedCoach(actor, event.teamId)) {
+    if (event.teamId && !canMessageClubTeam(actor, clubId, event.teamId) && !isClubWideStaff(actor, clubId) && !isClubStaff(actor, clubId)) {
+      throw new MessagingError("You cannot link this event", 403);
+    }
+    if (!event.teamId && !canSendClubMessageAudience(actorMessageRoles(actor, clubId), "club") && !isClubStaff(actor, clubId)) {
       throw new MessagingError("You cannot link this event", 403);
     }
     eventType = event.type;
@@ -587,7 +608,8 @@ async function recipientStillAllowed(actorUserId: string, message: ClubMessage, 
   const actor = await loadActor(actorUserId);
   if (!actor) return false;
   if (playerIds.length === 0) {
-    if (isClubStaff(actor, message.clubId) || actor.roles?.includes("finance") || actor.roles?.includes("coach")) {
+    const roles = membershipRolesForClub(actor, message.clubId);
+    if (isClubStaff(actor, message.clubId) || isClubWideStaff(actor, message.clubId) || roles.includes("finance") || roles.includes("coach")) {
       return actor.clubId === message.clubId || actor.activeClubId === message.clubId
         || actor.clubMemberships?.some((membership) => membership.clubId === message.clubId) === true
         || (actor.teamIds || []).length > 0;
@@ -652,7 +674,7 @@ export async function listSentMessages(actorUserId: string): Promise<SentMessage
   const actor = await requireActor(actorUserId);
   const clubId = actor.activeClubId || actor.clubId;
   if (!clubId) return [];
-  const canSend = isClubStaff(actor, clubId) || actor.roles?.includes("coach");
+  const canSend = canSendAnyClubMessage(membershipRolesForClub(actor, clubId));
   if (!canSend) return [];
 
   const messages: ClubMessage[] = await db.select().from(clubMessages)
@@ -687,20 +709,21 @@ export async function getUnreadMessageCount(actorUserId: string): Promise<number
 export async function getComposeOptions(actorUserId: string, requestedClubId?: string) {
   const actor = await requireActor(actorUserId);
   const clubId = actorClubId(actor, requestedClubId);
-  const manager = isClubStaff(actor, clubId);
-  const coach = actor.roles?.includes("coach") === true;
-  if (!manager && !coach) throw new MessagingError("You cannot send club messages", 403);
+  const roles = membershipRolesForClub(actor, clubId);
+  if (!canSendAnyClubMessage(roles)) throw new MessagingError("You cannot send club messages", 403);
 
+  const clubWide = isClubWideStaff(actor, clubId) || isClubStaff(actor, clubId);
   const clubTeams: Team[] = await db.select().from(teams).where(eq(teams.clubId, clubId));
-  const visibleTeams = manager
+  const visibleTeams = clubWide
     ? clubTeams
     : clubTeams.filter((team) => isAssignedCoach(actor, team.id));
   const teamIds = visibleTeams.map((team) => team.id);
-  const teamPlayers: Array<{ id: string; name: string; teamId: string }> = teamIds.length
+  const canTargetChildren = canSendClubMessageAudience(roles, "children");
+  const teamPlayers: Array<{ id: string; name: string; teamId: string }> = canTargetChildren && teamIds.length
     ? await db.select({ id: players.id, name: players.name, teamId: players.teamId }).from(players).where(inArray(players.teamId, teamIds))
     : [];
 
-  const packages: MembershipPackage[] = manager
+  const packages: MembershipPackage[] = canSendClubMessageAudience(roles, "package")
     ? await db.select().from(membershipPackages).where(eq(membershipPackages.clubId, clubId))
     : [];
   const packageIds = packages.map((pkg) => pkg.id);
@@ -708,14 +731,14 @@ export async function getComposeOptions(actorUserId: string, requestedClubId?: s
     ? await db.select().from(membershipPackageVersions).where(inArray(membershipPackageVersions.packageId, packageIds))
     : [];
 
-  const policies = manager
+  const policies = canAttachMessagePolicy(roles)
     ? await db.select({ id: clubPolicies.id, title: clubPolicies.title }).from(clubPolicies).where(eq(clubPolicies.clubId, clubId))
     : [];
 
   const upcoming: Event[] = await db.select().from(events);
   const visibleEvents = upcoming
     .filter((event) => {
-      if (event.clubId === clubId && !event.teamId) return manager;
+      if (event.clubId === clubId && !event.teamId) return clubWide || canSendClubMessageAudience(roles, "club");
       if (event.teamId && teamIds.includes(event.teamId)) return true;
       return false;
     })
@@ -733,12 +756,12 @@ export async function getComposeOptions(actorUserId: string, requestedClubId?: s
 
   return {
     clubId,
-    canSendClubWide: manager,
-    canTargetChildren: manager,
-    canTargetPackage: manager,
-    canAttachPolicy: manager,
+    canSendClubWide: canSendClubMessageAudience(roles, "club"),
+    canTargetChildren,
+    canTargetPackage: canSendClubMessageAudience(roles, "package"),
+    canAttachPolicy: canAttachMessagePolicy(roles),
     teams: visibleTeams.map((team) => ({ id: team.id, name: team.name })),
-    players: manager ? teamPlayers : [],
+    players: canTargetChildren ? teamPlayers : [],
     packages: packages.map((pkg) => ({
       id: pkg.id,
       title: versions.find((version) => version.packageId === pkg.id && version.version === pkg.currentVersion)?.title || "Package",
