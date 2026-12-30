@@ -298,7 +298,7 @@ export default function KitShopPage() {
       </Card>
 
       {pendingOrder && pendingOrder.paymentStatus === "pending_payment" && (
-        <KitCheckoutPanel orderId={pendingOrder.id} totalPence={pendingOrder.totalPence} onPaid={() => { setPendingOrder(null); void refresh(); }} />
+        <KitCheckoutPanel orderId={pendingOrder.id} totalPence={pendingOrder.totalPence} onPaid={() => { void refresh(); }} />
       )}
 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
