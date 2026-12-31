@@ -12,9 +12,19 @@ import {
 
 const primaryNavLinks = [
   { href: "/home", label: "Home" },
+  { href: "/features", label: "Features" },
   { href: "/about-tidi", label: "About TIDI" },
   { href: "/tidi-id", label: "TIDI ID" },
   { href: "/tidification", label: "TIDIfication" },
+];
+
+const footerNavLinks = [
+  { href: "/home", label: "Home" },
+  { href: "/features", label: "Features" },
+  { href: "/about-tidi", label: "About TIDI" },
+  { href: "/contact", label: "Contact us" },
+  { href: "/register", label: "Register" },
+  { href: "/login", label: "Login" },
 ];
 
 const programmeNavLinks = programmes.map((programme) => ({
@@ -210,6 +220,13 @@ export function MarketingLayout({ children }: { children: ReactNode }) {
       <footer className="tidi-footer">
         <div className="tidi-footer-inner">
           <p className="tidi-kicker">TiDI Sports Academy</p>
+          <nav className="tidi-footer-nav" aria-label="Footer">
+            {footerNavLinks.map((item) => (
+              <Link key={item.href} href={item.href}>
+                {item.label}
+              </Link>
+            ))}
+          </nav>
           <div className="tidi-social">
             {socialLinks.map((link) => (
               <a key={link.label} href={link.href} rel="noreferrer" target="_blank">

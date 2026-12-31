@@ -73,3 +73,11 @@ Push sending stays out of scope until mobile apps are enabled.
 `VITE_BRAND=tidi` (set by `.env.tidi` when Vite runs with `--mode tidi`)
 switches the public pages, colours and product name. The TeamHub build uses
 `.env.teamhub`; the regular full-stack build remains unchanged.
+
+## Public features guide
+
+The TiDI website publishes a public features guide at `/features`. Anyone can
+open it without signing in. The page describes the club-platform tools that
+are already built, with a short demonstration clip for each feature. Links
+sit in the TiDI public navigation and footer. The TeamHub website does not
+include this route.

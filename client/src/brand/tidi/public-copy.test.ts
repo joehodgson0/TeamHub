@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const tidiDir = dirname(fileURLToPath(import.meta.url));
-const publicSources = ["pages.tsx", "content.ts"].map((file) =>
+const publicSources = ["pages.tsx", "content.ts", "features-page.tsx", "features-content.ts"].map((file) =>
   readFileSync(join(tidiDir, file), "utf8"),
 );
 
