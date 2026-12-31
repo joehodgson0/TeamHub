@@ -9,10 +9,8 @@
 export const APP_ROLES = [
   "parent",
   "coach",
-  "headCoach",
   "secretary",
   "welfareOfficer",
-  "director",
   "clubManager",
   "finance",
   "admin",
@@ -23,10 +21,8 @@ export const CLUB_MEMBERSHIP_ROLES = [
   "coach",
   "parent",
   "clubManager",
-  "headCoach",
   "secretary",
   "welfareOfficer",
-  "director",
   "finance",
 ] as const;
 export type ClubMembershipRole = (typeof CLUB_MEMBERSHIP_ROLES)[number];
@@ -34,18 +30,14 @@ export type ClubMembershipRole = (typeof CLUB_MEMBERSHIP_ROLES)[number];
 /** Roles a club manager may grant or remove. Club manager and admin stay on separate flows. */
 export const ASSIGNABLE_STAFF_ROLES = [
   "coach",
-  "headCoach",
   "secretary",
   "welfareOfficer",
-  "director",
   "finance",
 ] as const;
 export type AssignableStaffRole = (typeof ASSIGNABLE_STAFF_ROLES)[number];
 
 export const STAFF_ROLE_LABELS: Record<AppRole, string> = {
   clubManager: "Club manager",
-  director: "Director",
-  headCoach: "Head coach",
   coach: "Coach",
   secretary: "Secretary",
   welfareOfficer: "Welfare officer",
@@ -56,8 +48,6 @@ export const STAFF_ROLE_LABELS: Record<AppRole, string> = {
 
 export const STAFF_ROLE_ORDER: AppRole[] = [
   "clubManager",
-  "director",
-  "headCoach",
   "coach",
   "secretary",
   "welfareOfficer",
@@ -117,18 +107,6 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "admin.dashboard",
     "admin.export.general",
     "messages.send.teams",
-  ],
-  headCoach: [
-    "registrations.view",
-    "registrations.promote",
-    "consent.view",
-    "contact.view",
-    "squad.view",
-    "squad.manage",
-    "events.view",
-    "admin.dashboard",
-    "admin.export.general",
-    "messages.send.teams",
     "messages.send.children",
   ],
   secretary: [
@@ -168,20 +146,6 @@ export const ROLE_PERMISSIONS: Record<AppRole, readonly Permission[]> = {
     "messages.send.club",
     "messages.send.teams",
     "messages.send.children",
-  ],
-  director: [
-    "registrations.view",
-    "consent.view",
-    "fees.view",
-    "squad.view",
-    "events.view",
-    "events.manageClub",
-    "admin.dashboard",
-    "admin.export.general",
-    "admin.export.finance",
-    "kit.orders.view",
-    "messages.send.club",
-    "messages.send.teams",
   ],
   clubManager: [...PERMISSIONS],
   finance: ["fees.view", "fees.manage", "admin.dashboard", "admin.export.finance", "kit.orders.view", "kit.export", "messages.send.package"],
@@ -335,8 +299,8 @@ export function canSeeNavItem(path: string, roles: readonly string[] | null | un
     if (path === "/club") return hasPermission(roles, "staff.manage") || (roles || []).includes("admin");
     if (path === "/dashboard") return !(hasPermission(roles, "fees.view") && !hasPermission(roles, "registrations.view") && !(roles || []).includes("parent") && !(roles || []).includes("coach"));
     if (path === "/memberships") return (roles || []).includes("parent") || hasPermission(roles, "registrations.manage") || canAssignStaffRoles(roles);
-    if (path === "/team") return (roles || []).includes("parent") || (roles || []).includes("coach") || (roles || []).includes("headCoach");
-    if (path === "/posts") return (roles || []).includes("parent") || (roles || []).includes("coach") || (roles || []).includes("headCoach");
+    if (path === "/team") return (roles || []).includes("parent") || (roles || []).includes("coach");
+    if (path === "/posts") return (roles || []).includes("parent") || (roles || []).includes("coach");
     if (path === "/club-manager/status") return (roles || []).includes("parent") || (roles || []).includes("coach") || canAssignStaffRoles(roles) || (roles || []).includes("admin");
     return true;
   }
@@ -346,7 +310,7 @@ export function canSeeNavItem(path: string, roles: readonly string[] | null | un
 }
 
 export function clubWideStaffRoles(): AppRole[] {
-  return ["headCoach", "secretary", "welfareOfficer", "director", "clubManager", "admin"];
+  return ["secretary", "welfareOfficer", "clubManager", "admin"];
 }
 
 export function isClubWideStaffRole(role: string): boolean {

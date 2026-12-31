@@ -44,12 +44,17 @@ export const staffRoleAssignmentSchema = z.object({
   email: z.string().trim().email().max(320).optional(),
   userId: z.string().min(1).optional(),
   role: assignableStaffRoleEnum,
+  teamIds: z.array(z.string().min(1)).max(50).optional(),
 }).refine((value) => Boolean(value.email || value.userId), {
   message: "Choose a club member by email",
+}).refine((value) => value.role !== "coach" || (value.teamIds && value.teamIds.length > 0), {
+  message: "Assign a coach to at least one team",
+  path: ["teamIds"],
 });
 export const staffRoleRemovalSchema = z.object({
   userId: z.string().min(1),
   role: assignableStaffRoleEnum,
+  teamId: z.string().min(1).optional(),
 });
 
 export const clubManagerApplicationStatusEnum = z.enum(["pending", "approved", "rejected"]);
@@ -442,14 +447,15 @@ export const staffRoleAudits = pgTable(
     targetUserId: varchar("target_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
     action: varchar("action").$type<"assign" | "remove">().notNull(),
-    role: varchar("role").$type<AssignableStaffRole>().notNull(),
+    role: varchar("role").$type<AssignableStaffRole | "headCoach" | "director">().notNull(),
+    teamId: varchar("team_id"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [
     index("IDX_staff_role_audits_club").on(table.clubId, table.createdAt),
     index("IDX_staff_role_audits_target").on(table.targetUserId, table.createdAt),
     check("staff_role_audits_action_check", sql`${table.action} in ('assign', 'remove')`),
-    check("staff_role_audits_role_check", sql`${table.role} in ('coach', 'headCoach', 'secretary', 'welfareOfficer', 'director', 'finance')`),
+    check("staff_role_audits_role_check", sql`${table.role} in ('coach', 'secretary', 'welfareOfficer', 'finance', 'headCoach', 'director')`),
   ],
 );
 

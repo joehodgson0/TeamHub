@@ -78,7 +78,7 @@ async function insertUser(
     userId: id,
     clubId,
     roles: roles.filter((role) =>
-      ["coach", "parent", "clubManager", "secretary", "finance", "headCoach"].includes(role),
+      ["coach", "parent", "clubManager", "secretary", "finance"].includes(role),
     ) as any,
   });
 }

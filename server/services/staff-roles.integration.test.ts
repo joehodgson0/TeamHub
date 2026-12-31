@@ -41,7 +41,7 @@ type Fixture = {
   managerB: string;
   secretaryCandidate: string;
   welfareCandidate: string;
-  directorCandidate: string;
+  coachCandidate: string;
   playerA1: string;
   playerA2: string;
   playerB: string;
@@ -60,7 +60,7 @@ const ids = {
   managerB: `user_${randomUUID()}`,
   secretaryCandidate: `user_${randomUUID()}`,
   welfareCandidate: `user_${randomUUID()}`,
-  directorCandidate: `user_${randomUUID()}`,
+  coachCandidate: `user_${randomUUID()}`,
 };
 
 async function insertUser(
@@ -112,7 +112,7 @@ async function seed(): Promise<Fixture> {
   await insertUser(ids.managerB, `manager-b-${ids.managerB}@example.test`, ["clubManager"], ids.clubB, [], ["clubManager"]);
   await insertUser(ids.secretaryCandidate, `secretary-${ids.secretaryCandidate}@example.test`, ["parent"], ids.clubA, [], ["parent"]);
   await insertUser(ids.welfareCandidate, `welfare-${ids.welfareCandidate}@example.test`, ["parent"], ids.clubA, [], ["parent"]);
-  await insertUser(ids.directorCandidate, `director-${ids.directorCandidate}@example.test`, ["parent"], ids.clubA, [], ["parent"]);
+  await insertUser(ids.coachCandidate, `coach-candidate-${ids.coachCandidate}@example.test`, ["parent"], ids.clubA, [], ["parent"]);
 
   const playerA1 = await startPlayerRegistration({
     parentUserId: ids.parentA,
@@ -156,7 +156,7 @@ async function seed(): Promise<Fixture> {
     managerB: ids.managerB,
     secretaryCandidate: ids.secretaryCandidate,
     welfareCandidate: ids.welfareCandidate,
-    directorCandidate: ids.directorCandidate,
+    coachCandidate: ids.coachCandidate,
     playerA1: playerA1.player.id,
     playerA2: playerA2.player.id,
     playerB: playerB.player.id,
@@ -194,13 +194,6 @@ test("a club manager can assign a welfare officer and secretary in their club an
     userId: fixture.secretaryCandidate,
     role: "secretary",
   });
-  await assignStaffRole({
-    actorUserId: fixture.managerA,
-    clubId: fixture.clubA,
-    userId: fixture.directorCandidate,
-    role: "director",
-  });
-
   assert.equal(welfare.roles.includes("welfareOfficer"), true);
   assert.equal(secretary.roles.includes("secretary"), true);
 
@@ -244,13 +237,82 @@ test("a coach and a manager from another club cannot assign staff roles", async 
       actorUserId: fixture.managerB,
       clubId: fixture.clubA,
       userId: fixture.secretaryCandidate,
-      role: "headCoach",
+      role: "secretary",
     }),
     (error: any) => error.statusCode === 403,
   );
 });
 
-test("a welfare officer sees medical fields and a secretary or director does not", async () => {
+test("staff management rejects director and head coach because those roles are gone", async () => {
+  await assert.rejects(
+    () => assignStaffRole({
+      actorUserId: fixture.managerA,
+      clubId: fixture.clubA,
+      userId: fixture.coachCandidate,
+      role: "headCoach",
+    }),
+    (error: any) => error.statusCode === 400,
+  );
+  await assert.rejects(
+    () => assignStaffRole({
+      actorUserId: fixture.managerA,
+      clubId: fixture.clubA,
+      userId: fixture.coachCandidate,
+      role: "director",
+    }),
+    (error: any) => error.statusCode === 400,
+  );
+  const candidate = await storage.getUser(fixture.coachCandidate);
+  assert.equal(candidate?.clubMemberships?.find((row) => row.clubId === fixture.clubA)?.roles.includes("coach"), false);
+});
+
+test("a club manager can assign one coach to two club teams and the coach cannot open an unassigned team", async () => {
+  const assigned = await assignStaffRole({
+    actorUserId: fixture.managerA,
+    clubId: fixture.clubA,
+    userId: fixture.coachCandidate,
+    role: "coach",
+    teamIds: [fixture.teamA1, fixture.teamA2],
+  });
+  assert.equal(assigned.roles.includes("coach"), true);
+  assert.deepEqual([...assigned.teamIds].sort(), [fixture.teamA1, fixture.teamA2].sort());
+
+  const coach = await storage.getUser(fixture.coachCandidate);
+  assert.deepEqual([...(coach?.teamIds || [])].sort(), [fixture.teamA1, fixture.teamA2].sort());
+
+  const firstTeam = await getRegistrationForActor(fixture.playerA1, fixture.coachCandidate);
+  const secondTeam = await getRegistrationForActor(fixture.playerA2, fixture.coachCandidate);
+  assert.equal(firstTeam.player.name, "Ava Cole");
+  assert.equal(secondTeam.player.name, "Ben Shaw");
+  assert.deepEqual((firstTeam.player as any).emergencyContacts, MEDICAL.emergencyContacts);
+  assert.equal(Object.hasOwn(firstTeam.player, "doctorName"), false);
+  assert.equal(Object.hasOwn(secondTeam.player, "doctorName"), false);
+
+  await assert.rejects(
+    () => getRegistrationForActor(fixture.playerB, fixture.coachCandidate),
+    (error: any) => error.statusCode === 403,
+  );
+
+  const audits = await db.select().from(staffRoleAudits).where(eq(staffRoleAudits.targetUserId, fixture.coachCandidate));
+  const assignedTeams = audits
+    .filter((row) => row.action === "assign" && row.role === "coach" && row.actorUserId === fixture.managerA)
+    .map((row) => row.teamId)
+    .sort();
+  assert.deepEqual(assignedTeams, [fixture.teamA1, fixture.teamA2].sort());
+});
+
+test("a coach assigned to one team cannot see a second team in the same club", async () => {
+  const assigned = await getRegistrationForActor(fixture.playerA1, fixture.coachA);
+  assert.deepEqual((assigned.player as any).emergencyContacts, MEDICAL.emergencyContacts);
+  assert.equal(Object.hasOwn(assigned.player, "doctorName"), false);
+
+  await assert.rejects(
+    () => getRegistrationForActor(fixture.playerA2, fixture.coachA),
+    (error: any) => error.statusCode === 403,
+  );
+});
+
+test("a welfare officer sees medical fields and a secretary does not", async () => {
   const welfareView = await getRegistrationForActor(fixture.playerA1, fixture.welfareCandidate);
   assert.equal((welfareView.player as any).doctorName, "Dr Hidden Asthma");
   assert.equal((welfareView.player as any).additionalInformation, "Use inhaler before matches");
@@ -260,23 +322,9 @@ test("a welfare officer sees medical fields and a secretary or director does not
   assert.equal(Object.hasOwn(secretaryView.player, "doctorName"), false);
   assert.equal(Object.hasOwn(secretaryView.player, "additionalInformation"), false);
   assert.equal((secretaryView.player as any).streetAddress1, "14 Hidden Lane");
-
-  const directorView = await getRegistrationForActor(fixture.playerA1, fixture.directorCandidate);
-  assert.equal(directorView.player.name, "Ava Cole");
-  assert.equal(Object.hasOwn(directorView.player, "doctorName"), false);
-  assert.equal(Object.hasOwn(directorView.player, "streetAddress1"), false);
-  assert.equal(Object.hasOwn(directorView.player, "emergencyContacts"), false);
 });
 
-test("a coach sees emergency contacts for the assigned team and cannot open the other club team or club", async () => {
-  const assigned = await getRegistrationForActor(fixture.playerA1, fixture.coachA);
-  assert.deepEqual((assigned.player as any).emergencyContacts, MEDICAL.emergencyContacts);
-  assert.equal(Object.hasOwn(assigned.player, "doctorName"), false);
-
-  await assert.rejects(
-    () => getRegistrationForActor(fixture.playerA2, fixture.coachA),
-    (error: any) => error.statusCode === 403,
-  );
+test("a coach cannot open a player from another club", async () => {
   await assert.rejects(
     () => getRegistrationForActor(fixture.playerB, fixture.coachA),
     (error: any) => error.statusCode === 403,
@@ -284,6 +332,32 @@ test("a coach sees emergency contacts for the assigned team and cannot open the 
   await assert.rejects(
     () => getRegistrationForActor(fixture.playerB, fixture.welfareCandidate),
     (error: any) => error.statusCode === 403,
+  );
+});
+
+test("removing a coach from one assigned team is audited and leaves the other team in place", async () => {
+  await removeStaffRole({
+    actorUserId: fixture.managerA,
+    clubId: fixture.clubA,
+    userId: fixture.coachCandidate,
+    role: "coach",
+    teamId: fixture.teamA2,
+  });
+  const coach = await storage.getUser(fixture.coachCandidate);
+  assert.equal((coach?.teamIds || []).includes(fixture.teamA1), true);
+  assert.equal((coach?.teamIds || []).includes(fixture.teamA2), false);
+
+  const remaining = await getRegistrationForActor(fixture.playerA1, fixture.coachCandidate);
+  assert.equal(remaining.player.name, "Ava Cole");
+  await assert.rejects(
+    () => getRegistrationForActor(fixture.playerA2, fixture.coachCandidate),
+    (error: any) => error.statusCode === 403,
+  );
+
+  const audits = await db.select().from(staffRoleAudits).where(eq(staffRoleAudits.targetUserId, fixture.coachCandidate));
+  assert.equal(
+    audits.some((row) => row.action === "remove" && row.role === "coach" && row.teamId === fixture.teamA2 && row.actorUserId === fixture.managerA),
+    true,
   );
 });
 

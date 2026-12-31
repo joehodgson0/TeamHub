@@ -29,6 +29,7 @@ const { startPlayerRegistration } = await import("./registrationService.ts");
 const { setEmailProviderForTests } = await import("../email/index.ts");
 const {
   MessagingError,
+  getComposeOptions,
   getInboxMessage,
   listInboxMessages,
   listSentMessages,
@@ -58,12 +59,11 @@ type Fixture = {
   parentPackageEmail: string;
   coachA1: string;
   coachA2: string;
+  coachBothTeams: string;
   managerA: string;
   managerB: string;
-  headCoachA: string;
   secretaryA: string;
   welfareA: string;
-  directorA: string;
   financeA: string;
   childA1: string;
   childA1Trialist: string;
@@ -87,12 +87,11 @@ const ids = {
   parentPackage: `user_${randomUUID()}`,
   coachA1: `user_${randomUUID()}`,
   coachA2: `user_${randomUUID()}`,
+  coachBothTeams: `user_${randomUUID()}`,
   managerA: `user_${randomUUID()}`,
   managerB: `user_${randomUUID()}`,
-  headCoachA: `user_${randomUUID()}`,
   secretaryA: `user_${randomUUID()}`,
   welfareA: `user_${randomUUID()}`,
-  directorA: `user_${randomUUID()}`,
   financeA: `user_${randomUUID()}`,
 };
 
@@ -115,8 +114,8 @@ async function insertUser(
     teamIds,
   });
   const membershipRoles = roles.filter((role) =>
-    role === "coach" || role === "parent" || role === "clubManager" || role === "headCoach"
-    || role === "secretary" || role === "welfareOfficer" || role === "director" || role === "finance"
+    role === "coach" || role === "parent" || role === "clubManager"
+    || role === "secretary" || role === "welfareOfficer" || role === "finance"
   );
   if (membershipRoles.length > 0) {
     await db.insert(clubMemberships).values({
@@ -153,12 +152,11 @@ async function seed(): Promise<Fixture> {
   await insertUser(ids.parentPackage, parentPackageEmail, ["parent"], ids.clubA);
   await insertUser(ids.coachA1, `coach-a1-${ids.coachA1}@example.test`, ["coach"], ids.clubA, [ids.teamA1]);
   await insertUser(ids.coachA2, `coach-a2-${ids.coachA2}@example.test`, ["coach"], ids.clubA, [ids.teamA2]);
+  await insertUser(ids.coachBothTeams, `coach-both-${ids.coachBothTeams}@example.test`, ["coach"], ids.clubA, [ids.teamA1, ids.teamA2]);
   await insertUser(ids.managerA, `manager-a-${ids.managerA}@example.test`, ["clubManager"], ids.clubA);
   await insertUser(ids.managerB, `manager-b-${ids.managerB}@example.test`, ["clubManager"], ids.clubB);
-  await insertUser(ids.headCoachA, `head-coach-a-${ids.headCoachA}@example.test`, ["headCoach"], ids.clubA);
   await insertUser(ids.secretaryA, `secretary-a-${ids.secretaryA}@example.test`, ["secretary"], ids.clubA);
   await insertUser(ids.welfareA, `welfare-a-${ids.welfareA}@example.test`, ["welfareOfficer"], ids.clubA);
-  await insertUser(ids.directorA, `director-a-${ids.directorA}@example.test`, ["director"], ids.clubA);
   await insertUser(ids.financeA, `finance-a-${ids.financeA}@example.test`, ["finance"], ids.clubA);
 
   const childA1 = await startPlayerRegistration({
@@ -294,12 +292,11 @@ async function seed(): Promise<Fixture> {
     parentPackageEmail,
     coachA1: ids.coachA1,
     coachA2: ids.coachA2,
+    coachBothTeams: ids.coachBothTeams,
     managerA: ids.managerA,
     managerB: ids.managerB,
-    headCoachA: ids.headCoachA,
     secretaryA: ids.secretaryA,
     welfareA: ids.welfareA,
-    directorA: ids.directorA,
     financeA: ids.financeA,
     childA1: childA1.player.id,
     childA1Trialist: childA1Trialist.player.id,
@@ -658,12 +655,21 @@ test("a secretary can send club, team, child and package messages and attach a p
   );
 });
 
-test("a head coach can message any club team and specific children, but not the whole club or a package", async () => {
+test("a coach assigned to two teams can message those teams and their children, but not the whole club or a package", async () => {
+  const options = await getComposeOptions(fixture.coachBothTeams, fixture.clubA);
+  assert.deepEqual(options.teams.map((team) => team.id).sort(), [fixture.teamA1, fixture.teamA2].sort());
+  assert.equal(options.players.some((player) => player.id === fixture.childA1), true);
+  assert.equal(options.players.some((player) => player.id === fixture.childA2), true);
+  assert.equal(options.players.some((player) => player.id === fixture.childB), false);
+  assert.equal(options.canSendClubWide, false);
+  assert.equal(options.canTargetChildren, true);
+  assert.equal(options.canTargetPackage, false);
+
   const teamSend = await sendClubMessage({
-    actorUserId: fixture.headCoachA,
+    actorUserId: fixture.coachBothTeams,
     clubId: fixture.clubA,
     kind: "general",
-    title: "Head coach futsal note",
+    title: "Two-team futsal note",
     body: "Futsal starts at 18:00.",
     audienceType: "teams",
     teamIds: [fixture.teamA2],
@@ -671,10 +677,10 @@ test("a head coach can message any club team and specific children, but not the 
   assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === teamSend.id), true);
 
   const childSend = await sendClubMessage({
-    actorUserId: fixture.headCoachA,
+    actorUserId: fixture.coachBothTeams,
     clubId: fixture.clubA,
     kind: "general",
-    title: "Head coach child note",
+    title: "Two-team child note",
     body: "Cara is in the development group.",
     audienceType: "children",
     playerIds: [fixture.childA2],
@@ -683,10 +689,10 @@ test("a head coach can message any club team and specific children, but not the 
 
   await assert.rejects(
     () => sendClubMessage({
-      actorUserId: fixture.headCoachA,
+      actorUserId: fixture.coachBothTeams,
       clubId: fixture.clubA,
       kind: "general",
-      title: "Head coach club note",
+      title: "Two-team club note",
       body: "Should not send.",
       audienceType: "club",
     }),
@@ -694,13 +700,56 @@ test("a head coach can message any club team and specific children, but not the 
   );
   await assert.rejects(
     () => sendClubMessage({
-      actorUserId: fixture.headCoachA,
+      actorUserId: fixture.coachBothTeams,
       clubId: fixture.clubA,
       kind: "general",
-      title: "Head coach package note",
+      title: "Two-team package note",
       body: "Should not send.",
       audienceType: "package",
       packageId: fixture.packageA,
+    }),
+    isForbidden,
+  );
+});
+
+test("a coach assigned to one team cannot message or list another team in the same club", async () => {
+  const options = await getComposeOptions(fixture.coachA1, fixture.clubA);
+  assert.deepEqual(options.teams.map((team) => team.id), [fixture.teamA1]);
+  assert.equal(options.players.some((player) => player.id === fixture.childA1), true);
+  assert.equal(options.players.some((player) => player.id === fixture.childA2), false);
+
+  const childSend = await sendClubMessage({
+    actorUserId: fixture.coachA1,
+    clubId: fixture.clubA,
+    kind: "general",
+    title: "Assigned child note",
+    body: "Please bring Ava's water bottle.",
+    audienceType: "children",
+    playerIds: [fixture.childA1],
+  });
+  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === childSend.id), true);
+
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.coachA1,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Unassigned team note",
+      body: "Should not send.",
+      audienceType: "teams",
+      teamIds: [fixture.teamA2],
+    }),
+    isForbidden,
+  );
+  await assert.rejects(
+    () => sendClubMessage({
+      actorUserId: fixture.coachA1,
+      clubId: fixture.clubA,
+      kind: "general",
+      title: "Unassigned child note",
+      body: "Should not send.",
+      audienceType: "children",
+      playerIds: [fixture.childA2],
     }),
     isForbidden,
   );
@@ -733,53 +782,6 @@ test("a welfare officer can message the club, a team and a child, but not a memb
       clubId: fixture.clubA,
       kind: "general",
       title: "Welfare package note",
-      body: "Should not send.",
-      audienceType: "package",
-      packageId: fixture.packageA,
-    }),
-    isForbidden,
-  );
-});
-
-test("a director can send club and team messages, but not child or package messages", async () => {
-  const clubSend = await sendClubMessage({
-    actorUserId: fixture.directorA,
-    clubId: fixture.clubA,
-    kind: "general",
-    title: "Director club note",
-    body: "The AGM is next month.",
-    audienceType: "club",
-  });
-  assert.equal((await listInboxMessages(fixture.parentA)).some((item) => item.id === clubSend.id), true);
-
-  await sendClubMessage({
-    actorUserId: fixture.directorA,
-    clubId: fixture.clubA,
-    kind: "general",
-    title: "Director team note",
-    body: "U10 photos moved.",
-    audienceType: "teams",
-    teamIds: [fixture.teamA1],
-  });
-
-  await assert.rejects(
-    () => sendClubMessage({
-      actorUserId: fixture.directorA,
-      clubId: fixture.clubA,
-      kind: "general",
-      title: "Director child note",
-      body: "Should not send.",
-      audienceType: "children",
-      playerIds: [fixture.childA1],
-    }),
-    isForbidden,
-  );
-  await assert.rejects(
-    () => sendClubMessage({
-      actorUserId: fixture.directorA,
-      clubId: fixture.clubA,
-      kind: "general",
-      title: "Director package note",
       body: "Should not send.",
       audienceType: "package",
       packageId: fixture.packageA,

@@ -8,9 +8,8 @@ agreed, so items, sizes, images, prices and personalisation are club-managed.
 
 - Catalogue management is limited to club managers, club-scoped admins and
   secretaries (`kit.catalogue.manage`).
-- Secretaries and club managers can fulfil orders. Finance and directors can
-  view orders. Finance, secretaries, club managers and admins can export the
-  supplier CSV.
+- Secretaries and club managers can fulfil orders. Finance can view orders.
+  Finance, secretaries, club managers and admins can export the supplier CSV.
 - Baskets are stored per parent and child. Checkout snapshots item name, size,
   personalisation and price in integer pence.
 - Squad-number personalisation defaults to the child's approved number for the

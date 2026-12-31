@@ -9,18 +9,19 @@ still open, so these defaults can be changed in that one module.
 | Role | Scope | Default access |
 |---|---|---|
 | Parent | Own linked children | Full child record for those children |
-| Coach | Assigned teams | Team registration, consent status, emergency contacts, squad numbers, events. No medical fields |
-| Head coach | Whole club | Coach tools across every club team. No medical fields |
-| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, kit catalogue and fulfilment, general exports. No medical fields |
+| Coach | Assigned teams | Team registration, consent status, contact details without medical fields, squad numbers, attendance, events, team messages and messages to children in those teams |
+| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, kit catalogue and fulfilment, supplier CSV, general exports. No medical fields |
 | Welfare officer | Whole club | Medical, contact and welfare fields, welfare exports. No fee management |
-| Director | Whole club | Club overview, general and finance exports, club events. No contact or medical fields |
-| Finance | Whole club | Fees, payments and finance exports. No registration medical records |
-| Club manager | Whole club | Full club operations, including staff assignment and welfare exports |
+| Finance | Whole club | Fees, payments, finance exports, kit order viewing and supplier CSV. No registration medical records |
+| Club manager | Whole club | Full club operations, including staff assignment, kit catalogue, fulfilment, supplier CSV and welfare exports |
 | Admin | Club-scoped system admin | Same operational access as a club manager inside the active club |
 
 Ordinary onboarding can still choose only coach and parent. Club manager access
 stays on the existing application review flow. Nobody can grant themselves a
-staff role, and staff management cannot grant `admin`.
+staff role, and staff management cannot grant `admin`. Admin stays database-only.
+
+A coach may be assigned to more than one team. Coach tools stay limited to the
+teams on `users.team_ids`.
 
 ## Field visibility
 
@@ -28,30 +29,32 @@ staff role, and staff management cannot grant `admin`.
   requirements, learning disability notes, medical consent) go to a linked
   parent, welfare officer, club manager or admin.
 - Contact fields (address, date of birth, emergency contacts) go to a linked
-  parent, assigned coach, head coach, secretary, welfare officer, club manager
-  or admin.
+  parent, assigned coach, secretary, welfare officer, club manager or admin.
 - General and finance exports omit medical and welfare fields. Welfare exports
   are limited to welfare officers, club managers and admins.
 
 ## Staff management
 
-Club managers use `/staff` to assign or remove coach, head coach, secretary,
-welfare officer, director and finance for people already in their club. Each
-change writes a `staff_role_audits` row with actor, target, club, action and
-role. The audit row does not store medical or contact payloads.
+Club managers use `/staff` to assign or remove coach, secretary, welfare officer
+and finance for people already in their club. Assigning a coach also records
+one or more club teams. Each role or team change writes a `staff_role_audits`
+row with actor, target, club, action, role and, for coach team changes, the
+team. The audit row does not store medical or contact payloads.
 
 ## Messaging
 
 `/messages` uses the same matrix:
 
-- Club manager, admin and secretary: club, teams, children and packages; secretaries and managers may attach policies
-- Head coach: any club team, and specific children
+- Club manager, admin and secretary: club, teams, children and packages; they may attach policies
 - Welfare officer: club, teams and children
-- Director: club and teams
 - Finance: membership-package families
-- Coach: assigned teams only
+- Coach: assigned teams, and children in those teams
 - Parent: inbox only
 
-Apply `migrations/0015_staff_roles_safeguarding.sql` (or `npm run db:push`)
-before using staff roles on an existing database. Parallel TiDI work uses
-`0013` for payments and `0014` for communications.
+Apply `migrations/0015_staff_roles_safeguarding.sql` and
+`migrations/0017_simplify_staff_roles.sql` (or `npm run db:push`) before using
+staff roles on an existing database. `0017` converts each remaining `headCoach`
+membership into `coach` assigned to every team in that club, removes `director`
+from memberships, and keeps the retired names valid in audit history. Parallel
+TiDI work uses `0013` for payments, `0014` for communications and `0016` for
+the kit shop.
