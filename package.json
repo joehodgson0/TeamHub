@@ -21,7 +21,7 @@
     "check": "tsc",
     "test:payments": "tsx --test server/payments/payment-rules.test.ts server/paymentEnvironment.test.ts shared/membership-payment-rules.test.ts",
     "test:membership": "tsx --test shared/membership-package-rules.test.ts shared/membership-payment-rules.test.ts shared/registration-payment.test.ts server/services/membership-packages.integration.test.ts server/services/membership-payments.integration.test.ts server/services/registration-membership-payment.integration.test.ts",
-    "test:tidi-public": "tsx --test client/src/brand/tidi/public-copy.test.ts",
+    "test:tidi-public": "tsx --test client/src/brand/tidi/public-copy.test.ts client/src/brand/tidi/features-page.test.ts",
     "test:registration": "tsx --test shared/registration-readiness.test.ts shared/trialist-event-access.test.ts shared/consent-rules.test.ts server/services/registration-consent.integration.test.ts",
     "test:admin": "tsx --test server/services/admin-dashboard.integration.test.ts",
     "test:squad-numbers": "tsx --test shared/squad-number-rules.test.ts server/services/squad-number.integration.test.ts",

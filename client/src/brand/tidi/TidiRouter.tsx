@@ -47,9 +47,11 @@ import {
   TidiIdPage,
   TidificationPage,
 } from "./pages";
+import { FeaturesPage } from "./features-page";
 
 const marketingPaths = new Set([
   "/home",
+  "/features",
   "/about-tidi",
   "/tidi-id",
   "/tidification",
@@ -79,6 +81,7 @@ function MarketingSwitch() {
       <Switch>
         <Route path="/" component={HomePage} />
         <Route path="/home" component={HomePage} />
+        <Route path="/features" component={FeaturesPage} />
         <Route path="/about-tidi" component={AboutPage} />
         <Route path="/tidi-id" component={TidiIdPage} />
         <Route path="/tidification" component={TidificationPage} />
@@ -197,6 +200,7 @@ export default function TidiRouter() {
       <MarketingLayout>
         <Switch>
           <Route path="/home" component={HomePage} />
+          <Route path="/features" component={FeaturesPage} />
           <Route path="/about-tidi" component={AboutPage} />
           <Route path="/tidi-id" component={TidiIdPage} />
           <Route path="/tidification" component={TidificationPage} />
