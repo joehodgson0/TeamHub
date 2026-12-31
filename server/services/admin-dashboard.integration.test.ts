@@ -347,6 +347,9 @@ async function sourceTotals(filters: { clubId: string; teamId?: string; programm
     feeAmountDuePence: assignments.reduce((sum, row) => sum + row.amountDue, 0),
     feeAmountPaidPence: assignments.reduce((sum, row) => sum + row.amountPaid, 0),
     feeOutstandingPence: assignments.reduce((sum, row) => sum + (row.amountDue - row.amountPaid), 0),
+    kitOrdersPaid: 0,
+    kitOrdersAwaitingFulfilment: 0,
+    kitAmountPaidPence: 0,
   };
 }
 

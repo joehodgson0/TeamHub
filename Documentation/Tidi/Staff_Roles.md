@@ -10,10 +10,10 @@ still open, so these defaults can be changed in that one module.
 |---|---|---|
 | Parent | Own linked children | Full child record for those children |
 | Coach | Assigned teams | Team registration, consent status, contact details without medical fields, squad numbers, attendance, events, team messages and messages to children in those teams |
-| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, general exports. No medical fields |
+| Secretary | Whole club | Registrations, consent, contact fields, squad numbers, club events, policies, kit catalogue and fulfilment, supplier CSV, general exports. No medical fields |
 | Welfare officer | Whole club | Medical, contact and welfare fields, welfare exports. No fee management |
-| Finance | Whole club | Fees, payments and finance exports. No registration medical records |
-| Club manager | Whole club | Full club operations, including staff assignment and welfare exports |
+| Finance | Whole club | Fees, payments, finance exports, kit order viewing and supplier CSV. No registration medical records |
+| Club manager | Whole club | Full club operations, including staff assignment, kit catalogue, fulfilment, supplier CSV and welfare exports |
 | Admin | Club-scoped system admin | Same operational access as a club manager inside the active club |
 
 Ordinary onboarding can still choose only coach and parent. Club manager access

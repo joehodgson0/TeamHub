@@ -10,6 +10,7 @@ import {
   canExportWelfare,
   canSendClubMessageAudience,
   canViewMedicalFields,
+  hasPermission,
   clubWideStaffRoles,
   isAppRole,
   minimisePlayerFields,
@@ -133,6 +134,30 @@ test("staff messaging audiences follow the shared permission matrix", () => {
 test("coaches are team-scoped staff rather than club-wide staff", () => {
   assert.deepEqual(clubWideStaffRoles(), ["secretary", "welfareOfficer", "clubManager", "admin"]);
   assert.equal(clubWideStaffRoles().includes("coach"), false);
+});
+
+test("kit shop permissions follow the simplified staff roles", () => {
+  assert.equal(hasPermission(["secretary"], "kit.catalogue.manage"), true);
+  assert.equal(hasPermission(["clubManager"], "kit.catalogue.manage"), true);
+  assert.equal(hasPermission(["admin"], "kit.catalogue.manage"), true);
+  assert.equal(hasPermission(["finance"], "kit.catalogue.manage"), false);
+  assert.equal(hasPermission(["coach"], "kit.catalogue.manage"), false);
+
+  assert.equal(hasPermission(["secretary"], "kit.orders.manage"), true);
+  assert.equal(hasPermission(["clubManager"], "kit.orders.manage"), true);
+  assert.equal(hasPermission(["finance"], "kit.orders.manage"), false);
+
+  assert.equal(hasPermission(["finance"], "kit.orders.view"), true);
+  assert.equal(hasPermission(["secretary"], "kit.orders.view"), true);
+  assert.equal(hasPermission(["clubManager"], "kit.orders.view"), true);
+  assert.equal(hasPermission(["admin"], "kit.orders.view"), true);
+  assert.equal(hasPermission(["coach"], "kit.orders.view"), false);
+
+  assert.equal(hasPermission(["finance"], "kit.export"), true);
+  assert.equal(hasPermission(["secretary"], "kit.export"), true);
+  assert.equal(hasPermission(["clubManager"], "kit.export"), true);
+  assert.equal(hasPermission(["admin"], "kit.export"), true);
+  assert.equal(hasPermission(["welfareOfficer"], "kit.export"), false);
 });
 
 test("finance staff cannot open registration medical records through the matrix", () => {
