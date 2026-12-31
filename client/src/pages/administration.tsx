@@ -30,6 +30,9 @@ type DashboardResponse = {
       feeAmountDuePence: number;
       feeAmountPaidPence: number;
       feeOutstandingPence: number;
+      kitOrdersPaid?: number;
+      kitOrdersAwaitingFulfilment?: number;
+      kitAmountPaidPence?: number;
     };
     queues: {
       registrations: Array<{ playerId: string; playerName: string; teamName: string; registrationStatus: string; href: string }>;
@@ -38,6 +41,7 @@ type DashboardResponse = {
       events: Array<{ eventId: string; type: string; teamName: string; startTime: string; location: string; href: string }>;
       fees: Array<{ assignmentId: string; playerName: string; teamName: string; outstandingPence: number; status: string; href: string }>;
       membershipPaymentFailures?: Array<{ scheduleItemId: string; playerName: string; description: string; outstandingPence: number; lastFailureMessage: string | null; href: string }>;
+      kitOrders?: Array<{ orderId: string; orderRef: string; playerName: string; teamName: string; displayStatus: string; totalPence: number; href: string }>;
     };
     generatedAt: string;
   };
@@ -95,7 +99,7 @@ export default function AdministrationPage() {
   const teams = dashboard?.options.teams ?? [];
   const programmes = dashboard?.options.programmes ?? [];
 
-  const downloadExport = async (report: "members" | "registrations" | "squad_numbers" | "fees") => {
+  const downloadExport = async (report: "members" | "registrations" | "squad_numbers" | "fees" | "kit_orders") => {
     setExportError("");
     const params = new URLSearchParams(query);
     params.set("report", report);
@@ -212,6 +216,11 @@ export default function AdministrationPage() {
                 <SummaryCard label="Outstanding balance" value={pence(dashboard.totals.feeOutstandingPence)} testId="total-fees-outstanding" />
               </>
             )}
+            <SummaryCard label="Paid kit orders" value={dashboard.totals.kitOrdersPaid ?? 0} testId="total-kit-orders" />
+            <SummaryCard label="Kit awaiting fulfilment" value={dashboard.totals.kitOrdersAwaitingFulfilment ?? 0} testId="total-kit-fulfilment" />
+            {dashboard.permissions.canViewFinance && (
+              <SummaryCard label="Kit paid" value={pence(dashboard.totals.kitAmountPaidPence ?? 0)} testId="total-kit-paid" />
+            )}
           </section>
 
           <section className="grid gap-4 lg:grid-cols-2" data-testid="admin-work-queues">
@@ -280,6 +289,17 @@ export default function AdministrationPage() {
                 </CardContent>
               </Card>
             )}
+            <Card>
+              <CardHeader><CardTitle>Kit orders</CardTitle></CardHeader>
+              <CardContent className="space-y-3">
+                {(dashboard.queues.kitOrders ?? []).length === 0 ? <p className="text-sm text-muted-foreground">No kit orders need attention in this filter.</p> : (dashboard.queues.kitOrders ?? []).map((row) => (
+                  <Link key={row.orderId} href={row.href} className="flex items-center justify-between rounded-lg border p-3 hover:bg-muted/40" data-testid={`queue-kit-${row.orderId}`}>
+                    <span><span className="font-medium">{row.playerName}</span><span className="block text-sm text-muted-foreground">{row.orderRef} · {row.teamName} · {row.displayStatus.replace(/_/g, " ")}</span></span>
+                    <span className="text-sm font-semibold">{pence(row.totalPence)}</span>
+                  </Link>
+                ))}
+              </CardContent>
+            </Card>
             {dashboard.permissions.canViewFinance && (
               <Card className="lg:col-span-2">
                 <CardHeader><CardTitle>Fees and balances</CardTitle></CardHeader>
@@ -319,6 +339,7 @@ export default function AdministrationPage() {
                   {dashboard.permissions.canViewFinance && (
                     <Button data-testid="export-fees" onClick={() => downloadExport("fees")}>Export fees</Button>
                   )}
+                  <Button variant="outline" data-testid="export-kit-orders" onClick={() => downloadExport("kit_orders")}>Export kit supplier orders</Button>
                 </div>
                 {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}
               </CardContent>

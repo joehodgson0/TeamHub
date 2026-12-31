@@ -28,6 +28,7 @@
     "test:calendar": "tsx --test server/services/club-calendar.integration.test.ts",
     "test:messaging": "tsx --test server/messaging-routes.test.ts server/services/messaging.integration.test.ts",
     "test:staff-roles": "tsx --test shared/staff-permissions.test.ts shared/display-identity.test.ts server/services/staff-roles.integration.test.ts",
+    "test:kit-shop": "tsx --test shared/kit-shop-rules.test.ts server/kit-shop-routes.test.ts server/services/kit-shop.integration.test.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

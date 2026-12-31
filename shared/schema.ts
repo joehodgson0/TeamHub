@@ -945,6 +945,7 @@ export const payments = pgTable("payments", {
   feeAssignmentId: varchar("fee_assignment_id"),
   memberFeeAssignmentId: varchar("member_fee_assignment_id").references(() => memberFeeAssignments.id, { onDelete: "set null" }),
   membershipSubscriptionId: varchar("membership_subscription_id"),
+  kitOrderId: varchar("kit_order_id"),
   amount: integer("amount").notNull(), // In pence
   provider: varchar("provider").notNull(), // stripe, sumup, manual
   paymentMode: varchar("payment_mode").$type<PaymentMode>().notNull().default("test"),
@@ -966,6 +967,7 @@ export const payments = pgTable("payments", {
     (${table.feeAssignmentId} is not null)::int
     + (${table.memberFeeAssignmentId} is not null)::int
     + (${table.membershipSubscriptionId} is not null)::int
+    + (${table.kitOrderId} is not null)::int
   ) = 1`),
   check("payments_commission_bps_check", sql`${table.commissionBps} >= 0 and ${table.commissionBps} <= 10000`),
   check("payments_mode_check", sql`${table.paymentMode} in ('test', 'live')`),
@@ -1247,6 +1249,204 @@ export const squadNumberHistory = pgTable(
     index("IDX_squad_number_history_team_season").on(table.teamId, table.season),
   ],
 );
+
+export const kitCatalogueItems = pgTable(
+  "kit_catalogue_items",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    name: varchar("name").notNull(),
+    description: text("description"),
+    imageUrl: text("image_url"),
+    pricePence: integer("price_pence").notNull(),
+    fulfilmentMode: varchar("fulfilment_mode").$type<"stock" | "made_to_order">().notNull(),
+    allowInitials: boolean("allow_initials").notNull().default(false),
+    allowName: boolean("allow_name").notNull().default(false),
+    allowSquadNumber: boolean("allow_squad_number").notNull().default(false),
+    status: varchar("status").$type<"active" | "archived">().notNull().default("active"),
+    createdBy: varchar("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_kit_catalogue_items_club_status").on(table.clubId, table.status),
+    check("kit_catalogue_items_price_check", sql`${table.pricePence} >= 0`),
+    check("kit_catalogue_items_mode_check", sql`${table.fulfilmentMode} in ('stock', 'made_to_order')`),
+    check("kit_catalogue_items_status_check", sql`${table.status} in ('active', 'archived')`),
+  ],
+);
+
+export const kitCatalogueVariants = pgTable(
+  "kit_catalogue_variants",
+  {
+    id: varchar("id").primaryKey(),
+    itemId: varchar("item_id").notNull().references(() => kitCatalogueItems.id, { onDelete: "cascade" }),
+    sizeLabel: varchar("size_label").notNull(),
+    stockQuantity: integer("stock_quantity"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_kit_catalogue_variants_item_size").on(table.itemId, table.sizeLabel),
+    check("kit_catalogue_variants_stock_check", sql`${table.stockQuantity} is null or ${table.stockQuantity} >= 0`),
+  ],
+);
+
+export const kitBaskets = pgTable(
+  "kit_baskets",
+  {
+    id: varchar("id").primaryKey(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "cascade" }),
+    parentUserId: varchar("parent_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_kit_baskets_parent_player").on(table.parentUserId, table.playerId),
+  ],
+);
+
+export const kitBasketLines = pgTable(
+  "kit_basket_lines",
+  {
+    id: varchar("id").primaryKey(),
+    basketId: varchar("basket_id").notNull().references(() => kitBaskets.id, { onDelete: "cascade" }),
+    itemId: varchar("item_id").notNull().references(() => kitCatalogueItems.id, { onDelete: "restrict" }),
+    variantId: varchar("variant_id").notNull().references(() => kitCatalogueVariants.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    initials: varchar("initials"),
+    personalisedName: varchar("personalised_name"),
+    squadNumber: integer("squad_number"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_kit_basket_lines_basket").on(table.basketId),
+    check("kit_basket_lines_quantity_check", sql`${table.quantity} > 0`),
+  ],
+);
+
+export const kitOrders = pgTable(
+  "kit_orders",
+  {
+    id: varchar("id").primaryKey(),
+    orderRef: varchar("order_ref").notNull(),
+    clubId: varchar("club_id").notNull().references(() => clubs.id, { onDelete: "restrict" }),
+    parentUserId: varchar("parent_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    playerId: varchar("player_id").notNull().references(() => players.id, { onDelete: "restrict" }),
+    teamId: varchar("team_id").notNull().references(() => teams.id, { onDelete: "restrict" }),
+    paymentStatus: varchar("payment_status").$type<"pending_payment" | "paid" | "cancelled" | "refunded">().notNull().default("pending_payment"),
+    fulfilmentStatus: varchar("fulfilment_status").$type<"none" | "awaiting_fulfilment" | "sent_to_supplier" | "ready_for_collection" | "dispatched" | "completed" | "cancelled">().notNull().default("none"),
+    totalPence: integer("total_pence").notNull(),
+    amountPaidPence: integer("amount_paid_pence").notNull().default(0),
+    idempotencyKey: varchar("idempotency_key").notNull(),
+    paidAt: timestamp("paid_at"),
+    cancelledAt: timestamp("cancelled_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_kit_orders_club_ref").on(table.clubId, table.orderRef),
+    uniqueIndex("IDX_kit_orders_parent_idempotency").on(table.parentUserId, table.idempotencyKey),
+    index("IDX_kit_orders_club_status").on(table.clubId, table.paymentStatus, table.fulfilmentStatus),
+    index("IDX_kit_orders_parent").on(table.parentUserId, table.createdAt),
+    check("kit_orders_total_check", sql`${table.totalPence} >= 0`),
+    check("kit_orders_paid_check", sql`${table.amountPaidPence} >= 0`),
+    check("kit_orders_payment_status_check", sql`${table.paymentStatus} in ('pending_payment', 'paid', 'cancelled', 'refunded')`),
+    check("kit_orders_fulfilment_status_check", sql`${table.fulfilmentStatus} in ('none', 'awaiting_fulfilment', 'sent_to_supplier', 'ready_for_collection', 'dispatched', 'completed', 'cancelled')`),
+  ],
+);
+
+export const kitOrderLines = pgTable(
+  "kit_order_lines",
+  {
+    id: varchar("id").primaryKey(),
+    orderId: varchar("order_id").notNull().references(() => kitOrders.id, { onDelete: "cascade" }),
+    itemId: varchar("item_id").references(() => kitCatalogueItems.id, { onDelete: "set null" }),
+    variantId: varchar("variant_id").references(() => kitCatalogueVariants.id, { onDelete: "set null" }),
+    itemName: varchar("item_name").notNull(),
+    itemDescription: text("item_description"),
+    sizeLabel: varchar("size_label").notNull(),
+    quantity: integer("quantity").notNull(),
+    unitPricePence: integer("unit_price_pence").notNull(),
+    lineTotalPence: integer("line_total_pence").notNull(),
+    fulfilmentMode: varchar("fulfilment_mode").$type<"stock" | "made_to_order">().notNull(),
+    initials: varchar("initials"),
+    personalisedName: varchar("personalised_name"),
+    squadNumber: integer("squad_number"),
+    squadAllocationId: varchar("squad_allocation_id").references(() => squadNumberAllocations.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_kit_order_lines_order").on(table.orderId),
+    check("kit_order_lines_quantity_check", sql`${table.quantity} > 0`),
+    check("kit_order_lines_price_check", sql`${table.unitPricePence} >= 0 and ${table.lineTotalPence} >= 0`),
+  ],
+);
+
+export const kitOrderStatusHistory = pgTable(
+  "kit_order_status_history",
+  {
+    id: varchar("id").primaryKey(),
+    orderId: varchar("order_id").notNull().references(() => kitOrders.id, { onDelete: "cascade" }),
+    actorUserId: varchar("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    fromPaymentStatus: varchar("from_payment_status"),
+    toPaymentStatus: varchar("to_payment_status").notNull(),
+    fromFulfilmentStatus: varchar("from_fulfilment_status"),
+    toFulfilmentStatus: varchar("to_fulfilment_status").notNull(),
+    note: varchar("note"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("IDX_kit_order_status_history_order").on(table.orderId, table.createdAt),
+  ],
+);
+
+export const kitCatalogueItemInputSchema = z.object({
+  clubId: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(2000).optional().nullable(),
+  imageUrl: z.string().trim().max(200000).optional().nullable(),
+  pricePence: z.number().int().nonnegative(),
+  fulfilmentMode: z.enum(["stock", "made_to_order"]),
+  allowInitials: z.boolean().default(false),
+  allowName: z.boolean().default(false),
+  allowSquadNumber: z.boolean().default(false),
+  variants: z.array(z.object({
+    sizeLabel: z.string().trim().min(1).max(20),
+    stockQuantity: z.number().int().nonnegative().nullable().optional(),
+  })).min(1).max(20),
+});
+export const kitCatalogueItemUpdateSchema = kitCatalogueItemInputSchema.omit({ clubId: true, variants: true }).partial().extend({
+  variants: kitCatalogueItemInputSchema.shape.variants.optional(),
+});
+export const kitBasketLineSchema = z.object({
+  playerId: z.string().min(1),
+  itemId: z.string().min(1),
+  variantId: z.string().min(1),
+  quantity: z.number().int().positive().max(20).default(1),
+  personalisation: z.object({
+    initials: z.string().trim().max(4).optional().nullable(),
+    name: z.string().trim().max(24).optional().nullable(),
+    squadNumber: z.number().int().positive().optional().nullable(),
+  }).optional(),
+});
+export const kitCheckoutSchema = z.object({
+  playerId: z.string().min(1),
+  idempotencyKey: z.string().trim().min(8).max(80),
+});
+export const kitMockPaySchema = z.object({
+  outcome: z.enum(["success", "failure"]).default("success"),
+});
+export const kitFulfilmentUpdateSchema = z.object({
+  fulfilmentStatus: z.enum(["sent_to_supplier", "ready_for_collection", "dispatched", "completed", "cancelled"]),
+});
+export const kitStaffOrderQuerySchema = z.object({
+  clubId: z.string().min(1).optional(),
+  teamId: z.string().min(1).optional(),
+  status: z.string().min(1).optional(),
+  playerId: z.string().min(1).optional(),
+});
 
 export const squadNumberRequestSchema = z.object({
   number: z.number().int().positive(),
@@ -1565,7 +1765,7 @@ export const membershipMockPaySchema = z.object({
   amountPence: z.number().int().positive().optional(),
 });
 
-export const adminReportTypeEnum = z.enum(["members", "registrations", "squad_numbers", "fees"]);
+export const adminReportTypeEnum = z.enum(["members", "registrations", "squad_numbers", "fees", "kit_orders"]);
 export type AdminReportType = z.infer<typeof adminReportTypeEnum>;
 export const adminFieldScopeEnum = z.enum(["general", "finance", "welfare"]);
 export type AdminFieldScope = z.infer<typeof adminFieldScopeEnum>;
@@ -1599,7 +1799,7 @@ export const adminExportAudits = pgTable(
   (table) => [
     index("IDX_admin_export_audits_club").on(table.clubId, table.createdAt),
     index("IDX_admin_export_audits_actor").on(table.actorUserId, table.createdAt),
-    check("admin_export_audits_report_check", sql`${table.reportType} in ('members', 'registrations', 'squad_numbers', 'fees')`),
+    check("admin_export_audits_report_check", sql`${table.reportType} in ('members', 'registrations', 'squad_numbers', 'fees', 'kit_orders')`),
     check("admin_export_audits_scope_check", sql`${table.fieldScope} in ('general', 'finance', 'welfare')`),
     check("admin_export_audits_row_count_check", sql`${table.rowCount} >= 0`),
   ],
@@ -1805,6 +2005,13 @@ export type ClubMessageRecipient = typeof clubMessageRecipients.$inferSelect;
 export type ClubMessageDelivery = typeof clubMessageDeliveries.$inferSelect;
 export type ClubMessageAudit = typeof clubMessageAudits.$inferSelect;
 export type StaffRoleAudit = typeof staffRoleAudits.$inferSelect;
+export type KitCatalogueItem = typeof kitCatalogueItems.$inferSelect;
+export type KitCatalogueVariant = typeof kitCatalogueVariants.$inferSelect;
+export type KitBasket = typeof kitBaskets.$inferSelect;
+export type KitBasketLine = typeof kitBasketLines.$inferSelect;
+export type KitOrder = typeof kitOrders.$inferSelect;
+export type KitOrderLine = typeof kitOrderLines.$inferSelect;
+export type KitOrderStatusHistory = typeof kitOrderStatusHistory.$inferSelect;
 
 // Insert types
 export type InsertUser = z.infer<typeof insertUserSchema>;

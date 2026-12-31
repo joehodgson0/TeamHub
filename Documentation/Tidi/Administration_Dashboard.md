@@ -25,6 +25,7 @@ are counted from the same records shown in the work queues:
 - pending squad-number requests for the selected season
 - upcoming club and team events in the selected season
 - fee amounts in integer pence
+- paid kit orders, kit orders awaiting fulfilment, and kit amounts paid in integer pence
 
 Work-queue links open the matching record:
 
