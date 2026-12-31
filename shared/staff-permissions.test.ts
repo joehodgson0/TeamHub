@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  APP_ROLES,
   ASSIGNABLE_STAFF_ROLES,
+  CLUB_MEMBERSHIP_ROLES,
   MEDICAL_PLAYER_FIELDS,
   CONTACT_PLAYER_FIELDS,
   canAssignStaffRoles,
   canExportWelfare,
   canSendClubMessageAudience,
   canViewMedicalFields,
+  clubWideStaffRoles,
+  isAppRole,
   minimisePlayerFields,
   permissionsForRoles,
   staffRoleLabel,
@@ -26,14 +30,35 @@ const medicalPlayer = {
   emergencyContacts: [{ firstName: "Sam", lastName: "Cole", mobilePhone: "07700900123" }],
 };
 
+test("the remaining app roles exclude director and head coach", () => {
+  assert.deepEqual([...APP_ROLES], [
+    "parent",
+    "coach",
+    "secretary",
+    "welfareOfficer",
+    "clubManager",
+    "finance",
+    "admin",
+  ]);
+  assert.deepEqual([...CLUB_MEMBERSHIP_ROLES], [
+    "coach",
+    "parent",
+    "clubManager",
+    "secretary",
+    "welfareOfficer",
+    "finance",
+  ]);
+  assert.equal(isAppRole("headCoach"), false);
+  assert.equal(isAppRole("director"), false);
+  assert.equal(isAppRole("coach"), true);
+});
+
 test("the shared matrix keeps medical fields with welfare officer, club manager and admin", () => {
   assert.equal(canViewMedicalFields(["welfareOfficer"]), true);
   assert.equal(canViewMedicalFields(["clubManager"]), true);
   assert.equal(canViewMedicalFields(["admin"]), true);
   assert.equal(canViewMedicalFields(["secretary"]), false);
   assert.equal(canViewMedicalFields(["coach"]), false);
-  assert.equal(canViewMedicalFields(["headCoach"]), false);
-  assert.equal(canViewMedicalFields(["director"]), false);
   assert.equal(canViewMedicalFields(["finance"]), false);
   assert.equal(canViewMedicalFields(["parent"]), false);
 });
@@ -42,7 +67,6 @@ test("welfare exports are limited to welfare officers, club managers and admins"
   assert.equal(canExportWelfare(["welfareOfficer"]), true);
   assert.equal(canExportWelfare(["clubManager"]), true);
   assert.equal(canExportWelfare(["secretary"]), false);
-  assert.equal(canExportWelfare(["director"]), false);
   assert.equal(canExportWelfare(["finance"]), false);
   assert.equal(canExportWelfare(["coach"]), false);
 });
@@ -51,14 +75,11 @@ test("only club managers and club-scoped admins can assign staff roles", () => {
   assert.equal(canAssignStaffRoles(["clubManager"]), true);
   assert.equal(canAssignStaffRoles(["admin"]), true);
   assert.equal(canAssignStaffRoles(["secretary"]), false);
-  assert.equal(canAssignStaffRoles(["director"]), false);
   assert.equal(canAssignStaffRoles(["coach"]), false);
   assert.deepEqual([...ASSIGNABLE_STAFF_ROLES], [
     "coach",
-    "headCoach",
     "secretary",
     "welfareOfficer",
-    "director",
     "finance",
   ]);
 });
@@ -75,16 +96,9 @@ test("secretary registration access omits medical keys rather than blanking them
 test("a coach keeps emergency contacts for an assigned team and does not receive doctor details", () => {
   const visible = minimisePlayerFields(medicalPlayer, ["coach"]);
   assert.deepEqual(visible.emergencyContacts, medicalPlayer.emergencyContacts);
+  assert.equal(visible.streetAddress1, "14 Hidden Lane");
   assert.equal(Object.hasOwn(visible, "doctorName"), false);
   assert.equal(Object.hasOwn(visible, "additionalInformation"), false);
-});
-
-test("a director sees squad identity without contact or medical fields", () => {
-  const visible = minimisePlayerFields(medicalPlayer, ["director"]);
-  assert.equal(visible.name, "Ava Cole");
-  for (const field of [...MEDICAL_PLAYER_FIELDS, ...CONTACT_PLAYER_FIELDS]) {
-    assert.equal(Object.hasOwn(visible, field), false, `${field} must be absent for a director`);
-  }
 });
 
 test("a welfare officer receives medical and contact fields", () => {
@@ -95,21 +109,30 @@ test("a welfare officer receives medical and contact fields", () => {
 });
 
 test("staff messaging audiences follow the shared permission matrix", () => {
+  assert.equal(canSendClubMessageAudience(["clubManager"], "club"), true);
+  assert.equal(canSendClubMessageAudience(["clubManager"], "package"), true);
+  assert.equal(canSendClubMessageAudience(["admin"], "children"), true);
   assert.equal(canSendClubMessageAudience(["secretary"], "club"), true);
+  assert.equal(canSendClubMessageAudience(["secretary"], "teams"), true);
+  assert.equal(canSendClubMessageAudience(["secretary"], "children"), true);
   assert.equal(canSendClubMessageAudience(["secretary"], "package"), true);
-  assert.equal(canSendClubMessageAudience(["headCoach"], "teams"), true);
-  assert.equal(canSendClubMessageAudience(["headCoach"], "children"), true);
-  assert.equal(canSendClubMessageAudience(["headCoach"], "club"), false);
+  assert.equal(canSendClubMessageAudience(["welfareOfficer"], "club"), true);
+  assert.equal(canSendClubMessageAudience(["welfareOfficer"], "teams"), true);
   assert.equal(canSendClubMessageAudience(["welfareOfficer"], "children"), true);
   assert.equal(canSendClubMessageAudience(["welfareOfficer"], "package"), false);
-  assert.equal(canSendClubMessageAudience(["director"], "club"), true);
-  assert.equal(canSendClubMessageAudience(["director"], "children"), false);
   assert.equal(canSendClubMessageAudience(["finance"], "package"), true);
   assert.equal(canSendClubMessageAudience(["finance"], "club"), false);
   assert.equal(canSendClubMessageAudience(["coach"], "teams"), true);
+  assert.equal(canSendClubMessageAudience(["coach"], "children"), true);
   assert.equal(canSendClubMessageAudience(["coach"], "club"), false);
+  assert.equal(canSendClubMessageAudience(["coach"], "package"), false);
   assert.equal(canSendClubMessageAudience(["parent"], "teams"), false);
-  assert.equal(canSendClubMessageAudience(["clubManager"], "package"), true);
+  assert.equal(canSendClubMessageAudience(["parent"], "children"), false);
+});
+
+test("coaches are team-scoped staff rather than club-wide staff", () => {
+  assert.deepEqual(clubWideStaffRoles(), ["secretary", "welfareOfficer", "clubManager", "admin"]);
+  assert.equal(clubWideStaffRoles().includes("coach"), false);
 });
 
 test("finance staff cannot open registration medical records through the matrix", () => {
@@ -118,5 +141,8 @@ test("finance staff cannot open registration medical records through the matrix"
   assert.equal(permissions.has("medical.view"), false);
   assert.equal(permissions.has("registrations.view"), false);
   assert.equal(staffRoleLabel("welfareOfficer"), "Welfare officer");
-  assert.equal(staffRoleLabel("headCoach"), "Head coach");
+  assert.equal(staffRoleLabel("coach"), "Coach");
+  for (const field of CONTACT_PLAYER_FIELDS) {
+    assert.equal(typeof field, "string");
+  }
 });
