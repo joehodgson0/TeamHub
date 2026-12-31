@@ -7,8 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ASSIGNABLE_STAFF_ROLES, staffRoleLabel } from "@shared/staff-permissions";
 import { displayUserName } from "@shared/display-identity";
+
+type TeamOption = { id: string; name: string };
 
 type StaffRow = {
   userId: string;
@@ -17,6 +20,8 @@ type StaffRow = {
   lastName: string | null;
   roles: string[];
   staffRoles: string[];
+  teamIds: string[];
+  teams: TeamOption[];
 };
 
 type AuditRow = {
@@ -25,6 +30,7 @@ type AuditRow = {
   targetUserId: string;
   action: "assign" | "remove";
   role: string;
+  teamId: string | null;
   createdAt: string;
 };
 
@@ -33,9 +39,10 @@ export default function StaffPage() {
   const clubId = user?.activeClubId || user?.clubId || "";
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<(typeof ASSIGNABLE_STAFF_ROLES)[number]>("secretary");
+  const [teamIds, setTeamIds] = useState<string[]>([]);
   const [error, setError] = useState("");
 
-  const staffQuery = useQuery<{ staff: StaffRow[]; assignableRoles: string[] }>({
+  const staffQuery = useQuery<{ staff: StaffRow[]; teams: TeamOption[]; assignableRoles: string[] }>({
     queryKey: ["/api/clubs", clubId, "staff"],
     enabled: Boolean(clubId),
     queryFn: async () => {
@@ -59,11 +66,19 @@ export default function StaffPage() {
   const staffById = useMemo(() => {
     return new Map((staffQuery.data?.staff || []).map((row) => [row.userId, row]));
   }, [staffQuery.data]);
+  const teamsById = useMemo(() => {
+    return new Map((staffQuery.data?.teams || []).map((team) => [team.id, team]));
+  }, [staffQuery.data]);
 
   const assign = useMutation({
-    mutationFn: async () => apiRequest("POST", `/api/clubs/${clubId}/staff`, { email, role }),
+    mutationFn: async () => apiRequest("POST", `/api/clubs/${clubId}/staff`, {
+      email,
+      role,
+      teamIds: role === "coach" ? teamIds : undefined,
+    }),
     onSuccess: async () => {
       setEmail("");
+      setTeamIds([]);
       setError("");
       await queryClient.invalidateQueries({ queryKey: ["/api/clubs", clubId, "staff"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/clubs", clubId, "staff", "audits"] });
@@ -71,7 +86,7 @@ export default function StaffPage() {
     onError: (err: Error) => setError(err.message.replace(/^\d+:\s*/, "")),
   });
   const remove = useMutation({
-    mutationFn: async (input: { userId: string; role: string }) =>
+    mutationFn: async (input: { userId: string; role: string; teamId?: string }) =>
       apiRequest("DELETE", `/api/clubs/${clubId}/staff`, input),
     onSuccess: async () => {
       setError("");
@@ -86,11 +101,15 @@ export default function StaffPage() {
     assign.mutate();
   };
 
+  const toggleTeam = (teamId: string) => {
+    setTeamIds((current) => current.includes(teamId) ? current.filter((id) => id !== teamId) : [...current, teamId]);
+  };
+
   return (
     <div className="space-y-6" data-testid="staff-page">
       <div>
         <h1 className="text-2xl font-bold">Staff roles</h1>
-        <p className="text-muted-foreground">Assign club staff roles. Nobody can grant a role to themselves, and admin cannot be granted here.</p>
+        <p className="text-muted-foreground">Assign club staff roles. A coach can cover one or more teams. Nobody can grant a role to themselves, and admin cannot be granted here.</p>
       </div>
 
       <Card>
@@ -108,7 +127,10 @@ export default function StaffPage() {
                 data-testid="select-staff-role"
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={role}
-                onChange={(event) => setRole(event.target.value as typeof role)}
+                onChange={(event) => {
+                  setRole(event.target.value as typeof role);
+                  setTeamIds([]);
+                }}
               >
                 {ASSIGNABLE_STAFF_ROLES.map((value) => (
                   <option key={value} value={value}>{staffRoleLabel(value)}</option>
@@ -116,9 +138,30 @@ export default function StaffPage() {
               </select>
             </div>
             <div className="flex items-end">
-              <Button type="submit" data-testid="button-assign-staff" disabled={!email || assign.isPending}>Assign role</Button>
+              <Button
+                type="submit"
+                data-testid="button-assign-staff"
+                disabled={!email || assign.isPending || (role === "coach" && teamIds.length === 0)}
+              >
+                Assign role
+              </Button>
             </div>
           </form>
+          {role === "coach" && (
+            <fieldset className="mt-4 space-y-2" data-testid="coach-team-assignment">
+              <legend className="text-sm font-medium">Teams this coach can manage</legend>
+              {(staffQuery.data?.teams || []).map((team) => (
+                <label key={team.id} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={teamIds.includes(team.id)}
+                    onCheckedChange={() => toggleTeam(team.id)}
+                    data-testid={`checkbox-assign-team-${team.id}`}
+                  />
+                  {team.name}
+                </label>
+              ))}
+            </fieldset>
+          )}
           {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
         </CardContent>
       </Card>
@@ -134,8 +177,28 @@ export default function StaffPage() {
                 <div className="mt-2 flex flex-wrap gap-2">
                   {row.roles.map((held) => <Badge key={held} variant="secondary">{staffRoleLabel(held)}</Badge>)}
                 </div>
+                {row.staffRoles.includes("coach") && (
+                  <div className="mt-2 flex flex-wrap gap-2" data-testid={`coach-teams-${row.userId}`}>
+                    {(row.teams || []).length === 0 ? (
+                      <p className="text-sm text-muted-foreground">No teams assigned</p>
+                    ) : (row.teams || []).map((team) => (
+                      <Badge key={team.id} variant="outline">{team.name}</Badge>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
+                {row.staffRoles.includes("coach") && (row.teams || []).map((team) => (
+                  <Button
+                    key={`${row.userId}-${team.id}`}
+                    variant="outline"
+                    size="sm"
+                    data-testid={`button-remove-team-${row.userId}-${team.id}`}
+                    onClick={() => remove.mutate({ userId: row.userId, role: "coach", teamId: team.id })}
+                  >
+                    Remove {team.name}
+                  </Button>
+                ))}
                 {row.staffRoles.map((held) => (
                   <Button
                     key={held}
@@ -160,10 +223,12 @@ export default function StaffPage() {
             <p className="text-sm text-muted-foreground">No staff role changes recorded yet.</p>
           ) : (auditQuery.data?.audits || []).map((row) => {
             const target = staffById.get(row.targetUserId);
+            const team = row.teamId ? teamsById.get(row.teamId) : undefined;
             return (
               <p key={row.id} className="text-sm" data-testid={`staff-audit-${row.id}`}>
                 {row.actorEmail} {row.action === "assign" ? "assigned" : "removed"} {staffRoleLabel(row.role)}
-                {target ? ` for ${target.email}` : ""} · {new Date(row.createdAt).toLocaleString()}
+                {team ? ` for ${team.name}` : ""}
+                {target ? ` · ${target.email}` : ""} · {new Date(row.createdAt).toLocaleString()}
               </p>
             );
           })}

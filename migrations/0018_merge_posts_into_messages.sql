@@ -172,7 +172,7 @@ INNER JOIN LATERAL (
   SELECT users.id
   FROM users
   WHERE (users.club_id = messages.club_id OR users.active_club_id = messages.club_id)
-    AND users.roles::jsonb ?| array['coach', 'admin', 'clubManager', 'headCoach', 'secretary', 'welfareOfficer', 'director', 'finance']
+    AND users.roles::jsonb ?| array['coach', 'admin', 'clubManager', 'secretary', 'welfareOfficer', 'finance']
 ) staff ON true
 WHERE messages.legacy_post_id IS NOT NULL
   AND posts.team_id IS NULL

@@ -631,7 +631,7 @@ export function MerchandisePage() {
       <p className="tidi-kicker">Merchandise</p>
       <h1 className="tidi-page-title">Merchandise</h1>
       <p className="tidi-lead">
-        Official TiDI kit and merchandise will be available here. The kit shop is coming soon.
+        Signed-in families order club kit from Kit shop. Staff maintain the catalogue and export supplier orders from the club app.
       </p>
       <p className="mt-3 max-w-3xl text-[#d0dfe4]">
         In the meantime, current membership and programme listings are on the store page.

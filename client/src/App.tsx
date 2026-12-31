@@ -35,6 +35,9 @@ import SquadNumbersPage from "@/pages/squad-numbers";
 import MembershipsPage from "@/pages/memberships";
 import AdministrationPage from "@/pages/administration";
 import StaffPage from "@/pages/staff";
+import KitShopPage from "@/pages/kit-shop";
+import KitCataloguePage from "@/pages/kit-catalogue";
+import KitOrdersPage from "@/pages/kit-orders";
 
 function WebsiteSessionHandoff({ token }: { token: string }) {
   const [failed, setFailed] = useState(false);
@@ -167,6 +170,9 @@ function Router() {
         <Route path="/memberships" component={MembershipsPage} />
         <Route path="/administration" component={AdministrationPage} />
         <Route path="/staff" component={StaffPage} />
+        <Route path="/kit-shop" component={KitShopPage} />
+        <Route path="/kit-catalogue" component={KitCataloguePage} />
+        <Route path="/kit-orders" component={KitOrdersPage} />
         <Route path="/posts">{() => <Redirect to="/messages" />}</Route>
         <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />

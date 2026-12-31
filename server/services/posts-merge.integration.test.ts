@@ -45,6 +45,7 @@ type Fixture = {
   parentB: string;
   coachA1: string;
   coachA2: string;
+  coachBothTeams: string;
   managerA: string;
   childA1: string;
   childA2: string;
@@ -61,6 +62,7 @@ const ids = {
   parentB: `user_${randomUUID()}`,
   coachA1: `user_${randomUUID()}`,
   coachA2: `user_${randomUUID()}`,
+  coachBothTeams: `user_${randomUUID()}`,
   managerA: `user_${randomUUID()}`,
 };
 
@@ -115,6 +117,7 @@ async function seed(): Promise<Fixture> {
   await insertUser(ids.parentB, `parent-b-${ids.parentB}@example.test`, ["parent"], ids.clubB);
   await insertUser(ids.coachA1, `coach-a1-${ids.coachA1}@example.test`, ["coach"], ids.clubA, [ids.teamA1]);
   await insertUser(ids.coachA2, `coach-a2-${ids.coachA2}@example.test`, ["coach"], ids.clubA, [ids.teamA2]);
+  await insertUser(ids.coachBothTeams, `coach-both-${ids.coachBothTeams}@example.test`, ["coach"], ids.clubA, [ids.teamA1, ids.teamA2]);
   await insertUser(ids.managerA, `manager-a-${ids.managerA}@example.test`, ["clubManager"], ids.clubA);
 
   const childA1 = await startPlayerRegistration({
@@ -160,6 +163,7 @@ async function seed(): Promise<Fixture> {
     parentB: ids.parentB,
     coachA1: ids.coachA1,
     coachA2: ids.coachA2,
+    coachBothTeams: ids.coachBothTeams,
     managerA: ids.managerA,
     childA1: childA1.player.id,
     childA2: childA2.player.id,
@@ -286,6 +290,32 @@ test("legacy post listing returns migrated messages in the old post shape for th
 
   const otherClubPosts = await listLegacyPostsForActor(fixture.parentB);
   assert.equal(otherClubPosts.some((post) => post.title === "Bring shin pads"), false);
+});
+
+test("a coach assigned to two teams can send a match report to each of those teams", async () => {
+  const first = await sendClubMessage({
+    actorUserId: fixture.coachBothTeams,
+    clubId: fixture.clubA,
+    kind: "match_report",
+    title: "U10 report from two-team coach",
+    body: "Academy U10 won 2-0.",
+    audienceType: "teams",
+    teamIds: [fixture.teamA1],
+    sendEmail: false,
+  });
+  const second = await sendClubMessage({
+    actorUserId: fixture.coachBothTeams,
+    clubId: fixture.clubA,
+    kind: "match_report",
+    title: "Futsal report from two-team coach",
+    body: "Futsal U11 drew 1-1.",
+    audienceType: "teams",
+    teamIds: [fixture.teamA2],
+    sendEmail: false,
+  });
+  const parentInbox = await listInboxMessages(fixture.parentA);
+  assert.equal(parentInbox.some((item) => item.id === first.id && item.kind === "match_report"), true);
+  assert.equal(parentInbox.some((item) => item.id === second.id && item.kind === "match_report"), true);
 });
 
 test("a coach can send a match report to their assigned team and cannot send one to another team in the same club", async () => {

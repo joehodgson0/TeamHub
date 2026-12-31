@@ -58,7 +58,7 @@ export async function buildViewer(userId: string) {
   const staffClubIds = new Set<string>([
     ...coachedClubIds,
     ...(user?.clubMemberships || [])
-      .filter((membership) => membership.roles.includes("clubManager") || membership.roles.includes("coach") || membership.roles.includes("headCoach") || membership.roles.includes("secretary") || membership.roles.includes("welfareOfficer") || membership.roles.includes("director"))
+      .filter((membership) => membership.roles.includes("clubManager") || membership.roles.includes("coach") || membership.roles.includes("secretary") || membership.roles.includes("welfareOfficer"))
       .map((membership) => membership.clubId),
   ]);
   if (user && (isClubStaff(user, user.activeClubId || user.clubId || "") || isClubWideStaff(user, user.activeClubId || user.clubId || ""))) {

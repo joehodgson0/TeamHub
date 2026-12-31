@@ -29,6 +29,7 @@ import { hasPermission } from "@shared/staff-permissions";
 import { getRequiredConsentState } from "./consentService";
 import { getRegistrationReadiness } from "./registrationService";
 import { listClubMembershipPaymentFailures } from "./membershipPaymentService";
+import { exportKitSupplierCsv, listClubKitOrdersForAdmin } from "./kitShopService";
 
 export class AdminDashboardError extends Error {
   constructor(
@@ -328,6 +329,23 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       href: `/events?eventId=${encodeURIComponent(event.id)}`,
     }));
 
+  const kitOrders = actorHasClubPermission(scope.actor, scope.clubId, "kit.orders.view")
+    ? await listClubKitOrdersForAdmin(scope.clubId, scope.teams.map((team) => team.id))
+    : [];
+  const kitOrdersPaid = kitOrders.filter((order) => order.paymentStatus === "paid" || order.paymentStatus === "refunded");
+  const kitQueue = kitOrders
+    .filter((order) => ["pending_payment", "paid", "sent_to_supplier", "ready_for_collection", "dispatched"].includes(order.displayStatus))
+    .slice(0, 12)
+    .map((order) => ({
+      orderId: order.id,
+      orderRef: order.orderRef,
+      playerName: order.playerName,
+      teamName: order.teamName,
+      displayStatus: order.displayStatus,
+      totalPence: order.totalPence,
+      href: `/kit-orders?orderId=${encodeURIComponent(order.id)}`,
+    }));
+
   const financeOnlyQueues = isFinanceOnly(scope.actor, scope.clubId);
   const feeQueue = scope.canViewFinance
     ? records.assignments
@@ -377,6 +395,9 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       feeAmountDuePence,
       feeAmountPaidPence,
       feeOutstandingPence: feeAmountDuePence - feeAmountPaidPence,
+      kitOrdersPaid: kitOrdersPaid.filter((order) => order.paymentStatus === "paid").length,
+      kitOrdersAwaitingFulfilment: kitOrders.filter((order) => order.paymentStatus === "paid" && order.fulfilmentStatus !== "completed" && order.fulfilmentStatus !== "cancelled").length,
+      kitAmountPaidPence: kitOrders.filter((order) => order.paymentStatus === "paid").reduce((sum, order) => sum + order.amountPaidPence, 0),
     },
     queues: {
       registrations: financeOnlyQueues ? [] : registrationQueue,
@@ -387,6 +408,7 @@ export async function getAdminDashboard(filters: AdminDashboardFilters) {
       membershipPaymentFailures: scope.canViewFinance
         ? await listClubMembershipPaymentFailures(scope.clubId)
         : [],
+      kitOrders: kitQueue,
     },
     generatedAt: new Date().toISOString(),
   };
@@ -464,6 +486,16 @@ export async function exportAdminReport(request: AdminExportRequest) {
   if (!scope.canExport) throw new AdminDashboardError("You cannot export administration records", 403);
   if (request.reportType === "fees" && !scope.canViewFinance) {
     throw new AdminDashboardError("You cannot export finance records", 403);
+  }
+  if (request.reportType === "kit_orders") {
+    if (!actorHasClubPermission(scope.actor, scope.clubId, "kit.export")) {
+      throw new AdminDashboardError("You cannot export kit supplier orders", 403);
+    }
+    return exportKitSupplierCsv({
+      actorUserId: scope.actor.id,
+      clubId: scope.clubId,
+      teamId: scope.teamId || undefined,
+    });
   }
   if (scope.fieldScope === "welfare" && request.reportType !== "members" && request.reportType !== "registrations") {
     throw new AdminDashboardError("Welfare exports are limited to membership records", 403);
