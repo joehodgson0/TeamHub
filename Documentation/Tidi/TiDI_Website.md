@@ -78,6 +78,7 @@ switches the public pages, colours and product name. The TeamHub build uses
 
 The TiDI website publishes a public features guide at `/features`. Anyone can
 open it without signing in. The page describes the club-platform tools that
-are already built, with a short demonstration clip for each feature. Links
-sit in the TiDI public navigation and footer. The TeamHub website does not
-include this route.
+are already built, with a short demonstration clip for each feature. Each
+section starts collapsed and can be opened on its own, from a table-of-contents
+link, or from a `#` anchor in the address. Links sit in the TiDI public
+navigation and footer. The TeamHub website does not include this route.

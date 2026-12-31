@@ -1,35 +1,41 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import {
+  collapseAllFeatureSections,
+  expandAllFeatureSections,
+  openFeatureSection,
+  parseFeatureHash,
+  toggleFeatureSection,
+} from "./features-accordion";
 import { featureGuides, type FeatureGuide } from "./features-content";
 
-function FeatureVideo({ feature }: { feature: FeatureGuide }) {
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function scrollToFeature(id: string) {
+  document.getElementById(id)?.scrollIntoView({
+    behavior: prefersReducedMotion() ? "auto" : "smooth",
+    block: "start",
+  });
+}
+
+function FeatureVideo({ feature, active }: { feature: FeatureGuide; active: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    const node = videoRef.current;
-    if (!node) return;
-    if (typeof IntersectionObserver === "undefined") {
-      setReady(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) {
-          setReady(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "240px 0px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    if (active) setLoaded(true);
+  }, [active]);
 
   useEffect(() => {
-    if (ready) videoRef.current?.load();
-  }, [ready]);
+    if (!active) videoRef.current?.pause();
+  }, [active]);
+
+  useEffect(() => {
+    if (loaded) videoRef.current?.load();
+  }, [loaded]);
 
   return (
     <figure className="tidi-feature-video">
@@ -41,8 +47,8 @@ function FeatureVideo({ feature }: { feature: FeatureGuide }) {
         playsInline
         aria-label={feature.videoLabel}
       >
-        {ready && <source src={feature.videoSrc} type="video/mp4" />}
-        {ready && (
+        {loaded && <source src={feature.videoSrc} type="video/mp4" />}
+        {loaded && (
           <track
             kind="captions"
             src={feature.captionsSrc}
@@ -60,6 +66,32 @@ function FeatureVideo({ feature }: { feature: FeatureGuide }) {
 
 export function FeaturesPage() {
   const { isAuthenticated } = useAuth();
+  const [openIds, setOpenIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    function openFromHash() {
+      const id = parseFeatureHash(window.location.hash);
+      if (!id) return;
+      setOpenIds((current) => openFeatureSection(current, id));
+      window.requestAnimationFrame(() => scrollToFeature(id));
+    }
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
+
+  function openAndScroll(id: string) {
+    setOpenIds((current) => openFeatureSection(current, id));
+    if (window.location.hash !== `#${id}`) {
+      window.history.replaceState(null, "", `#${id}`);
+    }
+    window.requestAnimationFrame(() => scrollToFeature(id));
+  }
+
+  function onTocClick(event: MouseEvent<HTMLAnchorElement>, id: string) {
+    event.preventDefault();
+    openAndScroll(id);
+  }
 
   return (
     <div className="tidi-main tidi-section tidi-features">
@@ -80,42 +112,97 @@ export function FeaturesPage() {
         )}
       </div>
 
+      <div className="tidi-features-toolbar">
+        <button
+          type="button"
+          className="tidi-features-control"
+          data-testid="features-expand-all"
+          onClick={() => setOpenIds(expandAllFeatureSections())}
+        >
+          Expand all
+        </button>
+        <button
+          type="button"
+          className="tidi-features-control"
+          data-testid="features-collapse-all"
+          onClick={() => setOpenIds(collapseAllFeatureSections())}
+        >
+          Collapse all
+        </button>
+      </div>
+
       <div className="tidi-features-layout">
         <nav className="tidi-features-toc" aria-label="Feature sections">
           <p className="tidi-kicker">On this page</p>
           <ol>
             {featureGuides.map((feature) => (
               <li key={feature.id}>
-                <a href={`#${feature.id}`}>{feature.title}</a>
+                <a href={`#${feature.id}`} onClick={(event) => onTocClick(event, feature.id)}>
+                  {feature.title}
+                </a>
               </li>
             ))}
           </ol>
         </nav>
 
         <div className="tidi-features-sections">
-          {featureGuides.map((feature, index) => (
-            <section
-              key={feature.id}
-              id={feature.id}
-              className="tidi-feature-section"
-              aria-labelledby={`${feature.id}-heading`}
-            >
-              <p className="tidi-kicker">Feature {String(index + 1).padStart(2, "0")}</p>
-              <h2 id={`${feature.id}-heading`}>{feature.title}</h2>
-              <p className="tidi-feature-copy">{feature.description}</p>
-              <p className="tidi-feature-roles">
-                <span>Who can use it</span>
-                {feature.roles.join(" · ")}
-              </p>
-              <h3>How to use it</h3>
-              <ol className="tidi-feature-steps">
-                {feature.steps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-              <FeatureVideo feature={feature} />
-            </section>
-          ))}
+          {featureGuides.map((feature, index) => {
+            const open = openIds.includes(feature.id);
+            const headingId = `${feature.id}-heading`;
+            const panelId = `${feature.id}-panel`;
+            return (
+              <section
+                key={feature.id}
+                id={feature.id}
+                className={`tidi-feature-section ${open ? "is-open" : ""}`}
+                aria-labelledby={headingId}
+              >
+                <h2>
+                  <button
+                    type="button"
+                    id={headingId}
+                    className="tidi-feature-toggle"
+                    aria-expanded={open}
+                    aria-controls={panelId}
+                    data-testid={`feature-toggle-${feature.id}`}
+                    onClick={() => setOpenIds((current) => toggleFeatureSection(current, feature.id))}
+                  >
+                    <span className="tidi-feature-heading-text">
+                      <span className="tidi-kicker">Feature {String(index + 1).padStart(2, "0")}</span>
+                      <span className="tidi-feature-title">{feature.title}</span>
+                      <span className="tidi-feature-summary">{feature.summary}</span>
+                    </span>
+                    <span className="tidi-feature-icon" aria-hidden="true">{open ? "−" : "+"}</span>
+                  </button>
+                </h2>
+                <div
+                  id={panelId}
+                  className={`tidi-feature-panel ${open ? "is-open" : ""}`}
+                  role="region"
+                  aria-labelledby={headingId}
+                  aria-hidden={!open}
+                  ref={(node) => {
+                    if (node) node.inert = !open;
+                  }}
+                >
+                  <div className="tidi-feature-panel-inner">
+                    <p className="tidi-feature-copy">{feature.description}</p>
+                    <p className="tidi-feature-roles">
+                      <span>Who can use it</span>
+                      {feature.roles.join(" · ")}
+                    </p>
+                    <h3>How to use it</h3>
+                    <ol className="tidi-feature-steps">
+                      {feature.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ol>
+                    <FeatureVideo feature={feature} active={open} />
+                  </div>
+                </div>
+              </section>
+            );
+          })}
         </div>
       </div>
 

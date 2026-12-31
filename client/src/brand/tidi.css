@@ -398,11 +398,39 @@ html[data-brand="tidi"] h4 {
   text-decoration: none;
 }
 
+.tidi-features-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.6rem;
+}
+
+.tidi-features-control {
+  border: 1px solid rgba(227, 197, 137, 0.45);
+  background: transparent;
+  color: var(--tidi-cream);
+  padding: 0.45rem 0.8rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tidi-features-control:hover,
+.tidi-features-control:focus-visible,
+.tidi-feature-toggle:focus-visible,
+.tidi-features-toc a:focus-visible {
+  outline: 2px solid var(--tidi-gold);
+  outline-offset: 3px;
+}
+
 .tidi-features-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 2rem;
-  margin-top: 2.5rem;
+  margin-top: 1.4rem;
   align-items: start;
 }
 
@@ -435,13 +463,84 @@ html[data-brand="tidi"] h4 {
 }
 
 .tidi-feature-section {
-  padding: 1.5rem 0 2.2rem;
+  padding: 0.4rem 0;
   border-top: 1px solid rgba(227, 197, 137, 0.14);
   scroll-margin-top: 6rem;
 }
 
 .tidi-feature-section h2 {
-  font-size: clamp(1.8rem, 3vw, 2.6rem);
+  margin: 0;
+  font-size: inherit;
+}
+
+.tidi-feature-toggle {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 0.2rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tidi-feature-heading-text {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.tidi-feature-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 3vw, 2.2rem);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.tidi-feature-summary {
+  color: #d0dfe4;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1.45;
+}
+
+.tidi-feature-icon {
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(227, 197, 137, 0.45);
+  color: var(--tidi-gold);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.tidi-feature-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.28s ease;
+}
+
+.tidi-feature-panel.is-open {
+  grid-template-rows: 1fr;
+}
+
+.tidi-feature-panel-inner {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.tidi-feature-panel.is-open .tidi-feature-panel-inner {
+  padding: 0 0 1.4rem;
 }
 
 .tidi-feature-copy,
@@ -597,6 +696,10 @@ html[data-brand="tidi"] h4 {
 @media (prefers-reduced-motion: reduce) {
   .tidi-marquee-track {
     animation: none;
+  }
+
+  .tidi-feature-panel {
+    transition: none;
   }
 }
 
