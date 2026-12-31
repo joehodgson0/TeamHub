@@ -6,10 +6,17 @@ import {
   getInboxMessage,
   getUnreadMessageCount,
   listInboxMessages,
+  listMessageFeed,
   listSentMessages,
   markInboxMessageRead,
   sendClubMessage,
 } from "./services/messagingService";
+import { z } from "zod";
+
+const feedQuerySchema = z.object({
+  scope: z.enum(["all", "club", "team"]).optional(),
+  teamId: z.string().min(1).optional(),
+});
 
 const sendRequests = new Map<string, { count: number; resetAt: number }>();
 const SEND_WINDOW_MS = 60 * 60 * 1000;
@@ -68,6 +75,24 @@ export function registerMessagingRoutes(app: Express) {
     try {
       const unreadCount = await getUnreadMessageCount(userId);
       res.json({ success: true, unreadCount });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get("/api/messages/feed", async (req: any, res) => {
+    const userId = actorId(req);
+    if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+    const parsed = feedQuerySchema.safeParse({
+      scope: typeof req.query.scope === "string" ? req.query.scope : undefined,
+      teamId: typeof req.query.teamId === "string" ? req.query.teamId : undefined,
+    });
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid feed query" });
+    }
+    try {
+      const messages = await listMessageFeed(userId, parsed.data);
+      res.json({ success: true, messages });
     } catch (error) {
       sendError(res, error);
     }

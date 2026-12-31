@@ -232,7 +232,7 @@ export default function Settings() {
               <ul className="mt-2 ml-4 list-disc space-y-1">
                 <li>Your profile and account information</li>
                 <li>All dependent players you added</li>
-                <li>All posts you created</li>
+                <li>Messages you sent</li>
               </ul>
               This action cannot be undone.
             </AlertDialogDescription>

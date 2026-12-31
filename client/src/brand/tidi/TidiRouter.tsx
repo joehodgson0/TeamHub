@@ -12,7 +12,6 @@ import Fees from "@/pages/fees";
 import Payments from "@/pages/payments";
 import PaymentSuccess from "@/pages/payment-success";
 import Dependents from "@/pages/dependents";
-import Posts from "@/pages/posts";
 import MessagesPage from "@/pages/messages";
 import Settings from "@/pages/settings";
 import AddDependent from "@/pages/add-dependent";
@@ -125,7 +124,7 @@ function MemberSwitch() {
         <Route path="/memberships" component={MembershipsPage} />
         <Route path="/administration" component={AdministrationPage} />
         <Route path="/staff" component={StaffPage} />
-        <Route path="/posts" component={Posts} />
+        <Route path="/posts">{() => <Redirect to="/messages" />}</Route>
         <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />
         <Route path="/login">{() => <Redirect to="/dashboard" />}</Route>

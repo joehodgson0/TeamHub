@@ -88,12 +88,18 @@ function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="posts"
+        name="messages"
         options={{
-          title: 'Posts',
-          tabBarLabel: 'Posts',
+          title: 'Messages',
+          tabBarLabel: 'Messages',
           tabBarIcon: renderPostsIcon,
           lazy: false,
+        }}
+      />
+      <Tabs.Screen
+        name="posts"
+        options={{
+          href: null,
         }}
       />
       <Tabs.Screen

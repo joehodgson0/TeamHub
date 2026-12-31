@@ -35,6 +35,7 @@ import {
   type SendClubMessage,
   type Team,
   type User,
+  POST_LIKE_MESSAGE_KINDS,
 } from "@shared/schema";
 import {
   canAttachMessagePolicy,
@@ -66,6 +67,13 @@ export type InboxMessageSummary = {
   senderName: string;
   sentAt: string | null;
   createdAt: string;
+  audienceType: ClubMessage["audienceType"];
+  teamIds: string[];
+  body: string;
+};
+
+export type FeedMessage = InboxMessageSummary & {
+  sentAt: string | null;
 };
 
 export type MessageView = {
@@ -304,7 +312,18 @@ async function writeAudit(messageId: string, actorUserId: string, action: "creat
   });
 }
 
-async function persistRecipients(messageId: string, recipients: RecipientMap) {
+function shouldSendEmailCopy(message: Pick<ClubMessage, "kind" | "sendEmail">): boolean {
+  if (typeof message.sendEmail === "boolean") return message.sendEmail;
+  return !(POST_LIKE_MESSAGE_KINDS as readonly string[]).includes(message.kind);
+}
+
+function defaultSendEmail(kind: ClubMessage["kind"], requested?: boolean): boolean {
+  if (typeof requested === "boolean") return requested;
+  return !(POST_LIKE_MESSAGE_KINDS as readonly string[]).includes(kind);
+}
+
+async function persistRecipients(messageId: string, recipients: RecipientMap, sendEmail: boolean) {
+  const channels = sendEmail ? DELIVERY_CHANNELS : DELIVERY_CHANNELS.filter((channel) => channel !== "email");
   for (const [userId, playerIds] of recipients) {
     await db.insert(clubMessageRecipients).values({
       id: `msgrecip_${randomUUID()}`,
@@ -313,7 +332,7 @@ async function persistRecipients(messageId: string, recipients: RecipientMap) {
       playerIds: [...playerIds],
       inboxStatus: "unread",
     }).onConflictDoNothing();
-    for (const channel of DELIVERY_CHANNELS) {
+    for (const channel of channels) {
       await db.insert(clubMessageDeliveries).values({
         id: `msgdel_${randomUUID()}`,
         messageId,
@@ -329,6 +348,10 @@ function emailSubject(message: ClubMessage): string {
   if (message.kind === "urgent") return `URGENT: ${message.title}`;
   if (message.kind === "reminder") return `Reminder: ${message.title}`;
   if (message.kind === "attendance_request") return `Attendance request: ${message.title}`;
+  if (message.kind === "match_report") return `Match report: ${message.title}`;
+  if (message.kind === "team_update") return `Team update: ${message.title}`;
+  if (message.kind === "kit_notice") return `Kit notice: ${message.title}`;
+  if (message.kind === "event_notice") return `Event notice: ${message.title}`;
   return message.title;
 }
 
@@ -379,7 +402,7 @@ async function deliverMessage(messageId: string) {
       input,
       eventType,
     });
-    await persistRecipients(messageId, resolved);
+    await persistRecipients(messageId, resolved, shouldSendEmailCopy(message));
   }
 
   const deliveries: ClubMessageDelivery[] = await db.select().from(clubMessageDeliveries).where(eq(clubMessageDeliveries.messageId, messageId));
@@ -529,6 +552,7 @@ export async function sendClubMessage(params: SendClubMessage & { actorUserId: s
     eventId: params.eventId || null,
     scheduledAt,
     status: scheduleForLater ? "scheduled" : "sending",
+    sendEmail: defaultSendEmail(params.kind, params.sendEmail),
   });
 
   const summary = {
@@ -544,7 +568,7 @@ export async function sendClubMessage(params: SendClubMessage & { actorUserId: s
   if (scheduleForLater) {
     await writeAudit(messageId, actor.id, "scheduled", { ...summary, scheduledAt: scheduledAt?.toISOString() || null });
   } else {
-    await persistRecipients(messageId, recipients);
+    await persistRecipients(messageId, recipients, defaultSendEmail(params.kind, params.sendEmail));
     await deliverMessage(messageId);
     await writeAudit(messageId, actor.id, "sent", summary);
   }
@@ -599,9 +623,93 @@ export async function listInboxMessages(actorUserId: string): Promise<InboxMessa
       senderName: sender ? displayName(sender) : "Club staff",
       sentAt: message.sentAt ? message.sentAt.toISOString() : null,
       createdAt: message.createdAt.toISOString(),
+      audienceType: message.audienceType,
+      teamIds: message.audienceTeamIds || [],
+      body: message.body,
     });
   }
   return summaries.sort((a, b) => (b.sentAt || b.createdAt).localeCompare(a.sentAt || a.createdAt));
+}
+
+async function visibleFeedTeamIds(actor: User, clubId: string): Promise<string[]> {
+  const clubTeams: Team[] = await db.select().from(teams).where(eq(teams.clubId, clubId));
+  const clubTeamIds = clubTeams.map((team) => team.id);
+  if (isClubWideStaff(actor, clubId) || isClubStaff(actor, clubId)) return clubTeamIds;
+
+  const visible = new Set<string>();
+  for (const teamId of actor.teamIds || []) {
+    if (clubTeamIds.includes(teamId) && isAssignedCoach(actor, teamId)) visible.add(teamId);
+  }
+  const parentPlayers: Player[] = await db.select().from(players).where(eq(players.parentId, actor.id));
+  for (const player of parentPlayers) {
+    if (clubTeamIds.includes(player.teamId)) visible.add(player.teamId);
+  }
+  const guardianRows: PlayerGuardian[] = await db.select().from(playerGuardians).where(eq(playerGuardians.userId, actor.id));
+  if (guardianRows.length > 0) {
+    const guardianPlayers: Player[] = await db.select().from(players).where(inArray(players.id, guardianRows.map((row) => row.playerId)));
+    for (const player of guardianPlayers) {
+      if (clubTeamIds.includes(player.teamId)) visible.add(player.teamId);
+    }
+  }
+  return [...visible];
+}
+
+function actorBelongsToClub(actor: User, clubId: string): boolean {
+  return actor.clubId === clubId
+    || actor.activeClubId === clubId
+    || actor.clubMemberships?.some((membership) => membership.clubId === clubId) === true;
+}
+
+export async function listMessageFeed(
+  actorUserId: string,
+  query: { scope?: "all" | "club" | "team"; teamId?: string } = {},
+): Promise<FeedMessage[]> {
+  const actor = await requireActor(actorUserId);
+  await processDueClubMessages();
+  const clubId = actor.activeClubId || actor.clubId;
+  if (!clubId || !actorBelongsToClub(actor, clubId)) return [];
+
+  const scope = query.scope || "all";
+  const visibleTeams = await visibleFeedTeamIds(actor, clubId);
+  if (scope === "team") {
+    if (!query.teamId) throw new MessagingError("Select a team", 400);
+    if (!visibleTeams.includes(query.teamId)) throw new MessagingError("You cannot view that team feed", 403);
+  }
+
+  const messages: ClubMessage[] = await db.select().from(clubMessages).where(eq(clubMessages.clubId, clubId));
+  const recipientRows: ClubMessageRecipient[] = await db.select().from(clubMessageRecipients).where(eq(clubMessageRecipients.userId, actorUserId));
+  const unreadByMessage = new Map(recipientRows.map((row) => [row.messageId, row.inboxStatus === "unread"]));
+
+  const feed: FeedMessage[] = [];
+  for (const message of messages) {
+    if (message.status !== "sent") continue;
+    if (message.audienceType !== "club" && message.audienceType !== "teams") continue;
+
+    const teamIds = message.audienceTeamIds || [];
+    const canSeeClub = message.audienceType === "club";
+    const canSeeTeam = message.audienceType === "teams" && teamIds.some((teamId) => visibleTeams.includes(teamId));
+    const isSender = message.senderUserId === actorUserId;
+    if (!canSeeClub && !canSeeTeam && !isSender) continue;
+
+    if (scope === "club" && message.audienceType !== "club") continue;
+    if (scope === "team" && (message.audienceType !== "teams" || !teamIds.includes(query.teamId!))) continue;
+
+    const sender = await storage.getUser(message.senderUserId);
+    feed.push({
+      id: message.id,
+      kind: message.kind,
+      title: message.title,
+      unread: unreadByMessage.get(message.id) === true,
+      senderName: sender ? displayName(sender) : "Club staff",
+      sentAt: message.sentAt ? message.sentAt.toISOString() : null,
+      createdAt: message.createdAt.toISOString(),
+      audienceType: message.audienceType,
+      teamIds,
+      body: message.body,
+    });
+  }
+
+  return feed.sort((a, b) => (b.sentAt || b.createdAt).localeCompare(a.sentAt || a.createdAt));
 }
 
 async function recipientStillAllowed(actorUserId: string, message: ClubMessage, playerIds: string[]): Promise<boolean> {

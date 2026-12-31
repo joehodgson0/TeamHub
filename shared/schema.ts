@@ -1605,7 +1605,17 @@ export const adminExportAudits = pgTable(
   ],
 );
 
-export const clubMessageKindEnum = z.enum(["general", "urgent", "reminder", "attendance_request"]);
+export const clubMessageKindEnum = z.enum([
+  "general",
+  "urgent",
+  "reminder",
+  "attendance_request",
+  "team_update",
+  "match_report",
+  "kit_notice",
+  "event_notice",
+]);
+export const POST_LIKE_MESSAGE_KINDS = ["team_update", "match_report", "kit_notice", "event_notice"] as const;
 export type ClubMessageKind = z.infer<typeof clubMessageKindEnum>;
 export const clubMessageAudienceEnum = z.enum(["club", "teams", "children", "package"]);
 export type ClubMessageAudience = z.infer<typeof clubMessageAudienceEnum>;
@@ -1632,6 +1642,7 @@ export const sendClubMessageSchema = z.object({
   linkLabel: z.string().trim().max(80).optional().nullable(),
   eventId: z.string().min(1).optional().nullable(),
   scheduledAt: z.coerce.date().optional().nullable(),
+  sendEmail: z.boolean().optional(),
 }).superRefine((value, ctx) => {
   if (value.audienceType === "teams" && (!value.teamIds || value.teamIds.length === 0)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Select at least one team", path: ["teamIds"] });
@@ -1676,12 +1687,15 @@ export const clubMessages = pgTable(
     status: varchar("status").$type<ClubMessageStatus>().notNull().default("sending"),
     sentAt: timestamp("sent_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
+    sendEmail: boolean("send_email").notNull().default(true),
+    legacyPostId: varchar("legacy_post_id"),
   },
   (table) => [
     index("IDX_club_messages_club").on(table.clubId, table.createdAt),
     index("IDX_club_messages_sender").on(table.senderUserId, table.createdAt),
     index("IDX_club_messages_scheduled").on(table.status, table.scheduledAt),
-    check("club_messages_kind_check", sql`${table.kind} in ('general', 'urgent', 'reminder', 'attendance_request')`),
+    uniqueIndex("IDX_club_messages_legacy_post").on(table.legacyPostId),
+    check("club_messages_kind_check", sql`${table.kind} in ('general', 'urgent', 'reminder', 'attendance_request', 'team_update', 'match_report', 'kit_notice', 'event_notice')`),
     check("club_messages_audience_check", sql`${table.audienceType} in ('club', 'teams', 'children', 'package')`),
     check("club_messages_status_check", sql`${table.status} in ('scheduled', 'sending', 'sent')`),
   ],
