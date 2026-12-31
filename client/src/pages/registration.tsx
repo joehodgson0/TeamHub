@@ -34,7 +34,7 @@ export default function RegistrationPage() {
   const playerId = params?.playerId || "";
   const { toast } = useToast();
   const { hasRole, isClubManager, isAdmin } = useAuth();
-  const isStaff = hasRole("coach") || hasRole("headCoach") || hasRole("secretary") || hasRole("welfareOfficer") || hasRole("director") || isClubManager || isAdmin;
+  const isStaff = hasRole("coach") || hasRole("secretary") || hasRole("welfareOfficer") || isClubManager || isAdmin;
   const [waiverReason, setWaiverReason] = useState("");
   const registrationQuery = useQuery<any>({
     queryKey: ["/api/registrations", playerId],
@@ -211,7 +211,7 @@ export default function RegistrationPage() {
           <Button asChild variant="outline" size="sm">
             <a href={nextStep.href}>{nextStep.label}</a>
           </Button>
-          {(hasRole("coach") || hasRole("headCoach") || isClubManager || isAdmin) && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
+          {(hasRole("coach") || isClubManager || isAdmin) && registrationQuery.data?.registration?.membershipStatus === "trialist" && (
             <div className="space-y-3 pt-2" data-testid="staff-registration-actions">
               {(isClubManager || isAdmin) && (
                 <div className="flex flex-col gap-2 sm:flex-row">

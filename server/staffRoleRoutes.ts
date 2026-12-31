@@ -26,9 +26,11 @@ export function registerStaffRoleRoutes(app: Express) {
     const userId = actorId(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
     try {
+      const listed = await listClubStaff(req.params.clubId, userId);
       res.json({
         success: true,
-        staff: await listClubStaff(req.params.clubId, userId),
+        staff: listed.staff,
+        teams: listed.teams,
         assignableRoles: assignableStaffRoles(),
       });
     } catch (error) {
@@ -60,6 +62,7 @@ export function registerStaffRoleRoutes(app: Express) {
         role: parsed.data.role,
         userId: parsed.data.userId,
         email: parsed.data.email,
+        teamIds: parsed.data.teamIds,
       });
       res.json({ success: true, ...result });
     } catch (error) {
@@ -80,6 +83,7 @@ export function registerStaffRoleRoutes(app: Express) {
         clubId: req.params.clubId,
         userId: parsed.data.userId,
         role: parsed.data.role,
+        teamId: parsed.data.teamId,
       });
       res.json({ success: true, ...result });
     } catch (error) {

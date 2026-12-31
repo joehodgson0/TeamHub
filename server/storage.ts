@@ -190,8 +190,8 @@ export class DatabaseStorage implements IStorage {
           roles = [...new Set([...roles, "finance"])];
         }
         const clubWideStaff = activeMembershipRoles.some((role) => isClubWideStaffRole(role));
-        if (activeMembershipRoles.includes("clubManager") || activeMembershipRoles.includes("headCoach")) {
-          // Club managers and head coaches receive coach-level tools only inside the selected club.
+        if (activeMembershipRoles.includes("clubManager")) {
+          // Club managers receive coach-level tools only inside the selected club.
           roles = [...new Set([...roles, "coach"])];
         }
         if (clubWideStaff) {

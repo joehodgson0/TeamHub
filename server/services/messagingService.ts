@@ -98,7 +98,7 @@ export type SentMessageSummary = MessageView & {
 
 function senderRoleFor(actor: User, clubId: string): string {
   const roles = membershipRolesForClub(actor, clubId);
-  const preferred = ["admin", "clubManager", "director", "secretary", "welfareOfficer", "headCoach", "finance", "coach"];
+  const preferred = ["admin", "clubManager", "secretary", "welfareOfficer", "finance", "coach"];
   return preferred.find((role) => roles.includes(role)) || roles[0] || "staff";
 }
 
@@ -188,8 +188,13 @@ async function guardiansForPlayers(playerIds: string[]): Promise<Array<{ playerI
 async function coachesForTeams(teamIds: string[]): Promise<string[]> {
   if (teamIds.length === 0) return [];
   const coachUsers: User[] = await db.select().from(users);
+  const memberships: ClubMembership[] = await db.select().from(clubMemberships);
+  const coachMemberIds = new Set(
+    memberships.filter((membership) => membership.roles.includes("coach")).map((membership) => membership.userId),
+  );
   return coachUsers
-    .filter((user) => user.roles?.includes("coach") && (user.teamIds || []).some((teamId) => teamIds.includes(teamId)))
+    .filter((user) => (user.roles?.includes("coach") || coachMemberIds.has(user.id))
+      && (user.teamIds || []).some((teamId) => teamIds.includes(teamId)))
     .map((user) => user.id);
 }
 
@@ -225,6 +230,16 @@ async function authorizeSend(actor: User, clubId: string, input: SendClubMessage
     await assertTeamsInClub(clubId, teamIds);
     if (teamIds.some((teamId) => !canMessageClubTeam(actor, clubId, teamId))) {
       throw new MessagingError("Coaches can message only their assigned teams", 403);
+    }
+  }
+  if (input.audienceType === "children") {
+    const playerIds = input.playerIds || [];
+    for (const playerId of playerIds) {
+      const info = await playerClubId(playerId);
+      if (info.clubId !== clubId) throw new MessagingError("One or more children are outside this club", 403);
+      if (!canMessageClubTeam(actor, clubId, info.teamId) && !(isClubWideStaff(actor, clubId) && canSendClubMessageAudience(actorMessageRoles(actor, clubId), "children"))) {
+        throw new MessagingError("Coaches can message only children in their assigned teams", 403);
+      }
     }
   }
 }
