@@ -11,19 +11,33 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { canSendAnyClubMessage } from "@shared/staff-permissions";
+import { POST_LIKE_MESSAGE_KINDS } from "@shared/schema";
+
+type MessageKind =
+  | "general"
+  | "urgent"
+  | "reminder"
+  | "attendance_request"
+  | "team_update"
+  | "match_report"
+  | "kit_notice"
+  | "event_notice";
 
 type InboxItem = {
   id: string;
-  kind: "general" | "urgent" | "reminder" | "attendance_request";
+  kind: MessageKind;
   title: string;
   unread: boolean;
   senderName: string;
   sentAt: string | null;
+  body?: string;
+  audienceType?: "club" | "teams" | "children" | "package";
+  teamIds?: string[];
 };
 
 type MessageView = {
   id: string;
-  kind: InboxItem["kind"];
+  kind: MessageKind;
   title: string;
   body: string;
   unread: boolean;
@@ -53,10 +67,16 @@ type ComposeOptions = {
   events: Array<{ id: string; type: string; startTime: string; location: string; name: string | null; opponent: string | null }>;
 };
 
-function kindLabel(kind: InboxItem["kind"]) {
+type FeedScope = "all" | "club" | "team";
+
+function kindLabel(kind: MessageKind) {
   if (kind === "urgent") return "Urgent alert";
   if (kind === "reminder") return "Reminder";
   if (kind === "attendance_request") return "Attendance request";
+  if (kind === "team_update") return "Team update";
+  if (kind === "match_report") return "Match report";
+  if (kind === "kit_notice") return "Kit notice";
+  if (kind === "event_notice") return "Event notice";
   return "General";
 }
 
@@ -65,12 +85,18 @@ function formatWhen(value: string | null) {
   return new Date(value).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 }
 
+function defaultEmailForKind(kind: MessageKind) {
+  return !(POST_LIKE_MESSAGE_KINDS as readonly string[]).includes(kind);
+}
+
 export default function MessagesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
   const canCompose = canSendAnyClubMessage(user?.roles);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"inbox" | "sent" | "compose">(canCompose ? "inbox" : "inbox");
+  const [tab, setTab] = useState<"inbox" | "feed" | "sent" | "compose">("inbox");
+  const [feedScope, setFeedScope] = useState<FeedScope>("all");
+  const [feedTeamId, setFeedTeamId] = useState("");
 
   const inboxQuery = useQuery<{ success: boolean; messages: InboxItem[] }>({
     queryKey: ["/api/messages/inbox"],
@@ -83,6 +109,25 @@ export default function MessagesPage() {
     queryKey: ["/api/messages/compose-options"],
     enabled: canCompose,
   });
+  const playersQuery = useQuery<{ success: boolean; players: Array<{ teamId: string }> }>({
+    queryKey: ["/api/players/parent", user?.id],
+    enabled: Boolean(user?.id) && Boolean(user?.roles?.includes("parent")),
+  });
+  const teamsQuery = useQuery<{ success: boolean; teams: Array<{ id: string; name: string }> }>({
+    queryKey: ["/api/teams/club", user?.clubId],
+    enabled: Boolean(user?.clubId),
+  });
+  const feedQuery = useQuery<{ success: boolean; messages: InboxItem[] }>({
+    queryKey: ["/api/messages/feed", feedScope, feedTeamId],
+    queryFn: async () => {
+      const params = new URLSearchParams({ scope: feedScope });
+      if (feedScope === "team" && feedTeamId) params.set("teamId", feedTeamId);
+      const response = await fetch(`/api/messages/feed?${params.toString()}`, { credentials: "include" });
+      if (!response.ok) throw new Error("Could not load the message feed");
+      return response.json();
+    },
+    enabled: tab === "feed" && (feedScope !== "team" || Boolean(feedTeamId)),
+  });
   const detailQuery = useQuery<{ success: boolean; message: MessageView }>({
     queryKey: ["/api/messages", selectedId || ""],
     enabled: Boolean(selectedId),
@@ -90,8 +135,20 @@ export default function MessagesPage() {
 
   const inbox = inboxQuery.data?.messages ?? [];
   const sent = sentQuery.data?.messages ?? [];
+  const feed = feedQuery.data?.messages ?? [];
   const options = optionsQuery.data?.options;
   const selected = detailQuery.data?.message;
+
+  const feedTeams = useMemo(() => {
+    const clubTeams = teamsQuery.data?.teams ?? [];
+    if (canCompose && options?.teams?.length) return options.teams;
+    if (user?.roles?.includes("coach") && user.teamIds?.length) {
+      return clubTeams.filter((team) => user.teamIds?.includes(team.id));
+    }
+    const parentTeamIds = new Set((playersQuery.data?.players ?? []).map((player) => player.teamId));
+    if (parentTeamIds.size > 0) return clubTeams.filter((team) => parentTeamIds.has(team.id));
+    return clubTeams;
+  }, [canCompose, options?.teams, playersQuery.data?.players, teamsQuery.data?.teams, user?.roles, user?.teamIds]);
 
   const markRead = useMutation({
     mutationFn: async (id: string) => {
@@ -101,12 +158,12 @@ export default function MessagesPage() {
       await queryClient.invalidateQueries({ queryKey: ["/api/messages/inbox"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/messages/unread-count"] });
       await queryClient.invalidateQueries({ queryKey: ["/api/messages", selectedId || ""] });
+      await queryClient.invalidateQueries({ queryKey: ["/api/messages/feed"] });
     },
   });
 
   async function openMessage(id: string, unread: boolean) {
     setSelectedId(id);
-    setTab("inbox");
     if (unread) {
       try {
         await markRead.mutateAsync(id);
@@ -116,12 +173,16 @@ export default function MessagesPage() {
     }
   }
 
+  const listItems = tab === "sent" ? sent : tab === "feed" ? feed : inbox;
+
   return (
     <div className="space-y-6" data-testid="messages-page">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold" data-testid="heading-messages">Messages</h1>
-          <p className="text-sm text-muted-foreground">Club alerts, reminders and attendance requests for your family or teams.</p>
+          <p className="text-sm text-muted-foreground">
+            One inbox for club notices, team updates, match reports, kit notes and attendance requests.
+          </p>
         </div>
         {canCompose && (
           <Button onClick={() => { setTab("compose"); setSelectedId(null); }} data-testid="button-compose-message">
@@ -130,9 +191,12 @@ export default function MessagesPage() {
         )}
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant={tab === "inbox" ? "default" : "outline"} onClick={() => setTab("inbox")} data-testid="tab-inbox">
           Inbox
+        </Button>
+        <Button variant={tab === "feed" ? "default" : "outline"} onClick={() => setTab("feed")} data-testid="tab-feed">
+          Team and club feed
         </Button>
         {canCompose && (
           <Button variant={tab === "sent" ? "default" : "outline"} onClick={() => setTab("sent")} data-testid="tab-sent">
@@ -141,6 +205,40 @@ export default function MessagesPage() {
         )}
       </div>
 
+      {tab === "feed" && (
+        <div className="flex flex-wrap items-center gap-2" data-testid="feed-filters">
+          <Button variant={feedScope === "all" ? "default" : "outline"} onClick={() => setFeedScope("all")} data-testid="feed-scope-all">
+            All updates
+          </Button>
+          <Button variant={feedScope === "club" ? "default" : "outline"} onClick={() => setFeedScope("club")} data-testid="feed-scope-club">
+            Club
+          </Button>
+          <Button
+            variant={feedScope === "team" ? "default" : "outline"}
+            onClick={() => {
+              setFeedScope("team");
+              if (!feedTeamId && feedTeams[0]) setFeedTeamId(feedTeams[0].id);
+            }}
+            data-testid="feed-scope-team"
+          >
+            Team
+          </Button>
+          {feedScope === "team" && (
+            <select
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              value={feedTeamId}
+              onChange={(event) => setFeedTeamId(event.target.value)}
+              data-testid="select-feed-team"
+            >
+              <option value="">Select a team</option>
+              {feedTeams.map((team) => (
+                <option key={team.id} value={team.id}>{team.name}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
       {tab === "compose" && canCompose && options && (
         <ComposeForm
           options={options}
@@ -148,6 +246,7 @@ export default function MessagesPage() {
           onSent={async () => {
             setTab("sent");
             await queryClient.invalidateQueries({ queryKey: ["/api/messages/sent"] });
+            await queryClient.invalidateQueries({ queryKey: ["/api/messages/feed"] });
             toast({ title: "Message sent" });
           }}
         />
@@ -157,24 +256,29 @@ export default function MessagesPage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(280px,360px)_1fr]">
           <Card>
             <CardHeader>
-              <CardTitle>{tab === "sent" ? "Sent messages" : "Inbox"}</CardTitle>
+              <CardTitle>{tab === "sent" ? "Sent messages" : tab === "feed" ? "Timeline" : "Inbox"}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {tab === "inbox" && inbox.length === 0 && (
-                <p className="text-sm text-muted-foreground">No messages yet.</p>
+              {listItems.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {tab === "feed" ? "No updates in this feed yet." : tab === "sent" ? "You have not sent any messages yet." : "No messages yet."}
+                </p>
               )}
-              {tab === "inbox" && inbox.map((item) => (
+              {tab !== "sent" && (tab === "feed" ? feed : inbox).map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => openMessage(item.id, item.unread)}
                   className={`w-full rounded-md border p-3 text-left ${item.kind === "urgent" ? "border-red-300 bg-red-50" : "border-border"} ${selectedId === item.id ? "ring-2 ring-primary" : ""}`}
-                  data-testid={`inbox-item-${item.id}`}
+                  data-testid={`${tab === "feed" ? "feed" : "inbox"}-item-${item.id}`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className={`font-medium ${item.unread ? "text-foreground" : "text-muted-foreground"}`}>{item.title}</span>
                     {item.unread && <Badge data-testid="badge-unread">Unread</Badge>}
                   </div>
+                  {tab === "feed" && item.body && (
+                    <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{item.body}</p>
+                  )}
                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                     <span>{kindLabel(item.kind)}</span>
                     <span>{item.senderName}</span>
@@ -182,9 +286,6 @@ export default function MessagesPage() {
                   </div>
                 </button>
               ))}
-              {tab === "sent" && sent.length === 0 && (
-                <p className="text-sm text-muted-foreground">You have not sent any messages yet.</p>
-              )}
               {tab === "sent" && sent.map((item) => (
                 <button
                   key={item.id}
@@ -256,7 +357,7 @@ function ComposeForm({
   onSent: () => Promise<void>;
 }) {
   const { toast } = useToast();
-  const [kind, setKind] = useState<InboxItem["kind"]>("general");
+  const [kind, setKind] = useState<MessageKind>("general");
   const [audienceType, setAudienceType] = useState<"club" | "teams" | "children" | "package">(
     options.canSendClubWide ? "club" : options.teams.length > 0 ? "teams" : options.canTargetChildren ? "children" : "package",
   );
@@ -270,6 +371,7 @@ function ComposeForm({
   const [linkLabel, setLinkLabel] = useState("");
   const [eventId, setEventId] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
+  const [sendEmail, setSendEmail] = useState(defaultEmailForKind("general"));
   const [sending, setSending] = useState(false);
 
   const audienceChoices = useMemo(() => {
@@ -303,6 +405,7 @@ function ComposeForm({
         linkLabel: linkLabel || undefined,
         eventId: eventId || undefined,
         scheduledAt: kind === "reminder" && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+        sendEmail,
       });
       setTitle("");
       setBody("");
@@ -317,7 +420,7 @@ function ComposeForm({
   return (
     <Card data-testid="compose-message-form">
       <CardHeader>
-        <CardTitle>Send a targeted message</CardTitle>
+        <CardTitle>Send a club or team message</CardTitle>
       </CardHeader>
       <CardContent>
         <form className="space-y-4" onSubmit={handleSubmit}>
@@ -328,10 +431,21 @@ function ComposeForm({
                 id="message-kind"
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={kind}
-                onChange={(event) => setKind(event.target.value as InboxItem["kind"])}
+                onChange={(event) => {
+                  const next = event.target.value as MessageKind;
+                  setKind(next);
+                  setSendEmail(defaultEmailForKind(next));
+                  if (next === "match_report" || next === "team_update" || next === "kit_notice" || next === "event_notice") {
+                    setAudienceType(options.canSendClubWide && next !== "match_report" && next !== "team_update" ? audienceType : "teams");
+                  }
+                }}
                 data-testid="select-message-kind"
               >
                 <option value="general">General</option>
+                <option value="team_update">Team update</option>
+                <option value="match_report">Match report</option>
+                <option value="kit_notice">Kit notice</option>
+                <option value="event_notice">Event notice</option>
                 <option value="urgent">Urgent alert</option>
                 <option value="reminder">Reminder</option>
                 <option value="attendance_request">Attendance request</option>
@@ -409,6 +523,15 @@ function ComposeForm({
             <Label htmlFor="message-body">Message</Label>
             <Textarea id="message-body" value={body} onChange={(event) => setBody(event.target.value)} required rows={6} data-testid="input-message-body" />
           </div>
+
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={sendEmail}
+              onCheckedChange={(value) => setSendEmail(value === true)}
+              data-testid="checkbox-send-email"
+            />
+            Also send an email copy
+          </label>
 
           {kind === "reminder" && (
             <div className="space-y-2">

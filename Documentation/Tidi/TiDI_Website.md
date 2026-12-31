@@ -50,17 +50,23 @@ SQL migrations, or `npm run db:push` on a local database.
 ## Targeted communications (FR-09)
 
 Signed-in members use `/messages` on both the TeamHub and TiDI websites.
-Club managers, admins and secretaries can send a general message, urgent alert,
-scheduled reminder or event-linked attendance request to the club, selected
-teams, specific children or families holding a membership package. Welfare
-officers can message the club, teams or children. Finance staff can message
-families on a membership package. Coaches can message their assigned teams and
-children in those teams. Send rights come from `shared/staff-permissions.ts`. The server resolves recipients and writes inbox, email and
-queued push delivery rows. Parents see unread messages in the inbox and never
-receive other families' contact details. Apply
-`migrations/0014_targeted_club_communications.sql` (or `npm run db:push`)
-before using the inbox. Push sending stays out of scope until mobile apps are
-enabled.
+This is the single place for club notices, team updates, match reports, kit
+and event notes, urgent alerts, reminders and attendance requests. `/posts`
+redirects to `/messages`. Club managers, admins and secretaries can send to
+the club, selected teams, specific children or families holding a membership
+package. Welfare officers can message the club, teams or children. Finance
+staff can message families on a membership package. Coaches can message every
+team they are assigned to, and children in those teams. Send rights come from
+`shared/staff-permissions.ts`. Email copies are optional per message, so a
+match report stays in the inbox unless the sender ticks the email box. The
+inbox also has a team and club feed so updates still read as a timeline.
+Messages stay one-way. Older mobile builds can still read `/api/posts`, which
+now returns messages in the old post shape. Apply
+`migrations/0014_targeted_club_communications.sql`,
+`migrations/0017_simplify_staff_roles.sql` and
+`migrations/0018_merge_posts_into_messages.sql` (or `npm run db:push`)
+before using the inbox. The `posts` table remains as a read-only legacy copy.
+Push sending stays out of scope until mobile apps are enabled.
 
 ## Brand flag
 

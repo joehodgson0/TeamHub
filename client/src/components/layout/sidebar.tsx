@@ -10,7 +10,6 @@ import {
   LayoutDashboard,
   Building,
   Calendar,
-  Megaphone,
   Inbox,
   Settings,
   PoundSterling,
@@ -45,7 +44,6 @@ const navigationItems = [
   { path: "/club-manager/status", label: "Manager access", icon: ShieldCheck },
   { path: "/policies", label: "Policies", icon: FileText },
   { path: "/dependents", label: "Dependents", icon: ClipboardList },
-  { path: "/posts", label: "Posts", icon: Megaphone },
   { path: "/messages", label: "Messages", icon: Inbox },
   { path: "/settings", label: "Settings", icon: Settings },
 ];

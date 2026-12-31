@@ -288,7 +288,6 @@ export const NAV_PERMISSIONS: Record<string, Permission | "always" | "parent" | 
   "/club-manager/status": "always",
   "/policies": "policies.manage",
   "/dependents": "parent",
-  "/posts": "always",
   "/messages": "always",
   "/settings": "always",
 };
@@ -300,7 +299,6 @@ export function canSeeNavItem(path: string, roles: readonly string[] | null | un
     if (path === "/dashboard") return !(hasPermission(roles, "fees.view") && !hasPermission(roles, "registrations.view") && !(roles || []).includes("parent") && !(roles || []).includes("coach"));
     if (path === "/memberships") return (roles || []).includes("parent") || hasPermission(roles, "registrations.manage") || canAssignStaffRoles(roles);
     if (path === "/team") return (roles || []).includes("parent") || (roles || []).includes("coach");
-    if (path === "/posts") return (roles || []).includes("parent") || (roles || []).includes("coach");
     if (path === "/club-manager/status") return (roles || []).includes("parent") || (roles || []).includes("coach") || canAssignStaffRoles(roles) || (roles || []).includes("admin");
     return true;
   }

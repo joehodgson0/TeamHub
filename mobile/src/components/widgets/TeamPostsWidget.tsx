@@ -9,9 +9,9 @@ interface TeamPostsWidgetProps {
 export function TeamPostsWidget({ posts }: TeamPostsWidgetProps) {
   return (
     <WidgetCard 
-      title="📢 Team Posts" 
+      title="Messages" 
       isEmpty={posts.length === 0}
-      emptyMessage="No recent posts"
+      emptyMessage="No recent messages"
     >
       {posts.map((post: any) => (
         <View key={post.id} style={styles.postItem}>

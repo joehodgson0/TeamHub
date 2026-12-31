@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Switch, Route } from "wouter";
+import { Switch, Route, Redirect } from "wouter";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { productName } from "@/brand/product";
 import { Toaster } from "@/components/ui/toaster";
@@ -22,7 +22,6 @@ import Fees from "@/pages/fees";
 import Payments from "@/pages/payments";
 import PaymentSuccess from "@/pages/payment-success";
 import Dependents from "@/pages/dependents";
-import Posts from "@/pages/posts";
 import MessagesPage from "@/pages/messages";
 import Settings from "@/pages/settings";
 import AddDependent from "@/pages/add-dependent";
@@ -174,7 +173,7 @@ function Router() {
         <Route path="/kit-shop" component={KitShopPage} />
         <Route path="/kit-catalogue" component={KitCataloguePage} />
         <Route path="/kit-orders" component={KitOrdersPage} />
-        <Route path="/posts" component={Posts} />
+        <Route path="/posts">{() => <Redirect to="/messages" />}</Route>
         <Route path="/messages" component={MessagesPage} />
         <Route path="/settings" component={Settings} />
         <Route component={NotFound} />
