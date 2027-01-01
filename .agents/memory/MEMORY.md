@@ -13,3 +13,4 @@
 - [Stripe iOS framework linkage](stripe-ios-linkage.md) — Stripe 0.82 needs dynamic frameworks for SPM; static Expo pods can use its temporary CocoaPods fallback.
 - [Expo Swift import visibility](expo-swift-import-visibility.md) — Keep the committed iOS app delegate and scene lifecycle aligned with the installed Expo SDK.
 - [Session expiry behavior](session-expiry-policy.md) — Renew active sessions; when renewal fails, clear user state and route to sign-in instead of rendering empty protected data.
+- [Separate brand deployments](separate-brand-deployments.md) — Independent TeamHub and TiDI sites should use first-party proxies to the shared API, not third-party session cookies.

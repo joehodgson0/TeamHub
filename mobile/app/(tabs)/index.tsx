@@ -86,11 +86,10 @@ function Dashboard() {
     enabled: !!user?.clubId,
   });
 
-  // Fetch posts - load instantly from cache
-  const { data: postsResponse } = useQuery({
-    queryKey: ["/api/posts-session"],
+  const { data: messagesResponse } = useQuery({
+    queryKey: ["/api/messages/feed"],
     queryFn: async () => {
-      const response = await fetch(`${API_BASE_URL}/api/posts-session`, {
+      const response = await fetch(`${API_BASE_URL}/api/messages/feed?scope=all`, {
         credentials: "include",
       });
       return response.json();
@@ -120,7 +119,7 @@ function Dashboard() {
       (event: any) => event.type !== "match" && event.type !== "friendly" && new Date(event.startTime).getTime() >= now,
     );
     if (relevantTeamIds.size > 0) {
-      events = events.filter((event: any) => relevantTeamIds.has(event.teamId));
+      events = events.filter((event: any) => !event.teamId || relevantTeamIds.has(event.teamId));
     }
     events.sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     return events.slice(0, 3);
@@ -134,7 +133,7 @@ function Dashboard() {
       (event: any) => (event.type === "match" || event.type === "friendly") && new Date(event.startTime).getTime() >= now,
     );
     if (relevantTeamIds.size > 0) {
-      fixtures = fixtures.filter((event: any) => relevantTeamIds.has(event.teamId));
+      fixtures = fixtures.filter((event: any) => !event.teamId || relevantTeamIds.has(event.teamId));
     }
     fixtures.sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
     return fixtures.slice(0, 3);
@@ -149,41 +148,16 @@ function Dashboard() {
     return filteredResults.slice(0, 3);
   }, [matchResultsResponse?.matchResults, relevantTeamIds]);
 
-  // Memoize team posts
   const teamPosts = useMemo(() => {
-    if (!postsResponse?.posts) return [];
-    const posts = postsResponse.posts;
-    let filteredPosts: any[] = [];
-
-    if (user?.roles?.includes("coach")) {
-      const coachPosts = posts.filter((post: any) => {
-        return (
-          (post.clubId === user?.clubId && !post.teamId) ||
-          (user.teamIds && user.teamIds.includes(post.teamId))
-        );
-      });
-      filteredPosts.push(...coachPosts);
-    } else if (user?.roles?.includes("parent") && playersResponse?.players) {
-      const teamIds = playersResponse.players.map((p: any) => p.teamId);
-      const parentPosts = posts.filter((post: any) => {
-        return (
-          (!post.teamId && post.clubId === user?.clubId) ||
-          teamIds.includes(post.teamId)
-        );
-      });
-      filteredPosts.push(...parentPosts);
-    } else if (user?.clubId) {
-      const clubPosts = posts.filter((post: any) => 
-        post.clubId === user?.clubId && !post.teamId
-      );
-      filteredPosts.push(...clubPosts);
-    }
-
-    const uniquePosts = filteredPosts.filter((post, index, self) => 
-      index === self.findIndex(p => p.id === post.id)
-    );
-    return uniquePosts.slice(0, 3);
-  }, [postsResponse?.posts, user?.roles, user?.clubId, user?.teamIds, playersResponse?.players]);
+    const messages = messagesResponse?.messages || [];
+    return messages.slice(0, 3).map((message: any) => ({
+      id: message.id,
+      title: message.title,
+      content: message.body || "",
+      authorName: message.senderName,
+      createdAt: message.sentAt || message.createdAt,
+    }));
+  }, [messagesResponse?.messages]);
 
   // Memoize teams array
   const teams = useMemo(() => teamsResponse?.teams || [], [teamsResponse?.teams]);

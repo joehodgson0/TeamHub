@@ -9,6 +9,7 @@ export const queryKeys = {
   club: (clubId?: string) => (clubId ? ['/api/clubs', clubId] : ['/api/clubs']),
   eventsAll: ['/api/events/all-session'],
   posts: ['/api/posts-session'],
+  messages: ['/api/messages/inbox'],
   matchResults: ['/api/match-results-session'],
   matchResultByFixture: (fixtureId?: string) =>
     fixtureId ? ['/api/match-results/fixture', fixtureId] : ['/api/match-results/fixture'],
@@ -24,9 +25,11 @@ export function invalidatePlayerData(opts: { userId?: string; clubId?: string; t
     queryClient.invalidateQueries({ queryKey: queryKeys.playersByParent(userId) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.playersByTeam(teamId) }),
     queryClient.invalidateQueries({ queryKey: ['/api/events'] }),
+    queryClient.invalidateQueries({ queryKey: ['/api/clubs'] }),
     queryClient.invalidateQueries({ queryKey: queryKeys.teamsByClub(clubId) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.eventsAll }),
     queryClient.invalidateQueries({ queryKey: queryKeys.posts }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.messages }),
     queryClient.invalidateQueries({ queryKey: queryKeys.matchResults }),
     queryClient.invalidateQueries({ queryKey: queryKeys.feesMyStatus }),
     queryClient.invalidateQueries({ queryKey: queryKeys.feesTeamStatus(teamId) }),
@@ -42,7 +45,10 @@ export function invalidateTeamData(clubId?: string) {
 }
 
 export function invalidateEventData() {
-  return queryClient.invalidateQueries({ queryKey: queryKeys.eventsAll });
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.eventsAll }),
+    queryClient.invalidateQueries({ queryKey: ['/api/clubs'] }),
+  ]);
 }
 
 export function invalidatePostData() {

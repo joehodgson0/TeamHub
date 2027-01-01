@@ -18,7 +18,7 @@ export default function TeamCalendar() {
     if (!eventsResponse?.events) return [];
 
     const socialEvents = eventsResponse.events
-      .filter(event => event.type === "social")
+      .filter(event => event.type === "social" && event.teamId)
       .map(event => ({
         ...event,
         startTime: new Date(event.startTime),

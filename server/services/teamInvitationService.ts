@@ -9,7 +9,8 @@ const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
-function getApplicationUrl() {
+function getApplicationUrl(preferredUrl?: string) {
+  if (preferredUrl) return preferredUrl.replace(/\/$/, "");
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.NODE_ENV === "production") return "https://team-hub-uk.replit.app";
@@ -31,6 +32,7 @@ export async function sendTeamInvitation(params: {
   role: "parent" | "coach";
   invitedBy: string;
   inviterName: string;
+  appUrl?: string;
 }) {
   const email = params.email.trim().toLowerCase();
   await db.delete(teamInvitations).where(and(
@@ -51,7 +53,7 @@ export async function sendTeamInvitation(params: {
     expiresAt,
   });
 
-  const webUrl = `${getApplicationUrl()}/team-invite?token=${encodeURIComponent(token)}`;
+  const webUrl = `${getApplicationUrl(params.appUrl)}/team-invite?token=${encodeURIComponent(token)}`;
   const appUrl = `teamhub://team-invite?token=${encodeURIComponent(token)}`;
   const roleLabel = params.role === "coach" ? "coach" : "parent or guardian";
   const safeTeamName = params.teamName.replace(/[\r\n]+/g, " ").trim();

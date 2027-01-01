@@ -11,6 +11,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { getEventParticipationPhase } from '@shared/event-participation';
 import { getUnplayedMatchOutcomeLabel, isUnplayedMatchOutcome } from '@shared/event-outcome';
 import { LocationMapLinks } from '@/components/LocationMapLinks';
+import { AddClubEventModal } from '@/components/modals/AddClubEventModal';
+import { isClubWideEvent } from '@shared/club-event';
 
 type EventRosterPlayer = { id: string; name: string };
 
@@ -196,9 +198,10 @@ const EventAvailabilityBreakdown = memo(function EventAvailabilityBreakdown({
 });
 
 function Events() {
-  const { user, hasRole } = useUser();
+  const { user, hasRole, isClubManager } = useUser();
   const [eventView, setEventView] = useState<'upcoming' | 'past'>('upcoming');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showClubEventModal, setShowClubEventModal] = useState(false);
   const [editingEvent, setEditingEvent] = useState<any>(null);
   const [selectedFixture, setSelectedFixture] = useState<any>(null);
   const [matchOutcomeFixture, setMatchOutcomeFixture] = useState<any>(null);
@@ -371,8 +374,21 @@ function Events() {
   };
 
   const canCreateEvent = hasRole('coach');
+  const clubId = user?.activeClubId || user?.clubId;
+
+  const { data: clubCalendarResponse } = useQuery({
+    queryKey: ['/api/clubs', clubId, 'calendar'],
+    queryFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/clubs/${clubId}/calendar`, {
+        credentials: 'include',
+      });
+      return response.json();
+    },
+    enabled: !!clubId,
+  });
   
   const canManageEvent = (event: any) => {
+    if (isClubWideEvent(event)) return isClubManager;
     return hasRole('coach') && user?.teamIds?.includes(event.teamId);
   };
 
@@ -447,6 +463,32 @@ function Events() {
             </TouchableOpacity>
           )}
         </View>
+        <View style={styles.clubCalendarCard}>
+          <View style={styles.clubCalendarHeader}>
+            <Text style={styles.clubCalendarTitle}>Club Calendar</Text>
+            {isClubManager && (
+              <TouchableOpacity onPress={() => setShowClubEventModal(true)}>
+                <Text style={styles.addButtonText}>+ Club event</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {(clubCalendarResponse?.events || [])
+            .filter((event: any) => new Date(event.endTime) >= new Date())
+            .slice(0, 6)
+            .map((event: any) => (
+              <View key={event.id} style={styles.clubCalendarItem}>
+                <Text style={styles.clubCalendarItemTitle}>
+                  {event.name || (event.type === 'match' && event.opponent ? `vs ${event.opponent}` : event.type)}
+                </Text>
+                <Text style={styles.clubCalendarItemMeta}>
+                  {isClubWideEvent(event) ? 'Club-wide' : getTeamName(event.teamId)} · {formatEventDate(event.startTime)}
+                </Text>
+              </View>
+            ))}
+          {(clubCalendarResponse?.events || []).filter((event: any) => new Date(event.endTime) >= new Date()).length === 0 && (
+            <Text style={styles.emptyText}>No upcoming club events</Text>
+          )}
+        </View>
         <View style={styles.eventToggle}>
           <TouchableOpacity
             style={[styles.eventToggleButton, eventView === 'upcoming' && styles.eventToggleButtonActive]}
@@ -495,7 +537,7 @@ function Events() {
                   <View style={styles.eventTitleContainer}>
                     {isMatch ? (
                       <>
-                        <Text style={styles.eventTitle}>{teamName} vs {opponent}</Text>
+                        <Text style={styles.eventTitle}>{isClubWideEvent(event) ? (event.name || `Club vs ${opponent}`) : `${teamName} vs ${opponent}`}</Text>
                         {event.friendly && (
                           <Text style={styles.friendlyLabel}>⚽ Friendly Match</Text>
                         )}
@@ -503,8 +545,8 @@ function Events() {
                     ) : (
                       <>
                         <Text style={styles.eventTitle}>{eventTitle}</Text>
-                        {event.teamId && (
-                          <Text style={styles.teamName}>{teamName}</Text>
+                        {(event.teamId || isClubWideEvent(event)) && (
+                          <Text style={styles.teamName}>{isClubWideEvent(event) ? 'Club-wide' : teamName}</Text>
                         )}
                       </>
                     )}
@@ -660,6 +702,11 @@ function Events() {
           setEditingEvent(null);
         }}
         eventToEdit={editingEvent}
+      />
+      <AddClubEventModal
+        visible={showClubEventModal}
+        clubId={clubId}
+        onClose={() => setShowClubEventModal(false)}
       />
       
       <MatchResultModal
@@ -1081,6 +1128,40 @@ const styles = StyleSheet.create({
   },
   unavailableBtnTextActive: {
     color: '#FFFFFF',
+  },
+  clubCalendarCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  clubCalendarHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  clubCalendarTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#111827',
+  },
+  clubCalendarItem: {
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  clubCalendarItemTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  clubCalendarItemMeta: {
+    fontSize: 13,
+    color: '#6B7280',
+    marginTop: 2,
   },
   emptyContainer: {
     alignItems: 'center',

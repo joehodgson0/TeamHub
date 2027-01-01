@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Building2, Check, ChevronRight, Search } from "lucide-react";
+import { productName } from "@/brand/product";
 
 interface ClubOption { id: string | number; name: string; code?: string }
 
@@ -70,7 +71,7 @@ export default function ClubManagerApply() {
         <div className="space-y-3">
           <button type="button" onClick={() => { setNewClub(false); setClubId(""); }} aria-pressed={!newClub} className={`w-full rounded-xl border p-5 text-left transition-colors ${!newClub ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/50"}`}>
             <span className="flex items-start justify-between">
-              <span><Building2 className="mb-4 h-5 w-5 text-primary" /><span className="block font-semibold">An existing club</span><span className="mt-1 block text-sm text-muted-foreground">Request access to a club already on TeamHub.</span></span>
+              <span><Building2 className="mb-4 h-5 w-5 text-primary" /><span className="block font-semibold">An existing club</span><span className="mt-1 block text-sm text-muted-foreground">Request access to a club already on {productName}.</span></span>
               {!newClub && <Check aria-label="Selected" className="h-5 w-5 text-primary" />}
             </span>
           </button>

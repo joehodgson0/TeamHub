@@ -2,8 +2,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, lte, or } from "drizzle-orm";
 import { db } from "../db";
 import { getEmailProvider } from "../email";
-import { players, playerGuardians, teams, trialistRequests, users } from "@shared/schema";
+import { playerRegistrations, players, playerGuardians, teams, trialistRequests, users } from "@shared/schema";
 import { dependentDateKey, normalizeDependentName } from "./dependentIdentity";
+import { markAcceptedTrialist } from "./registrationService";
+import { splitPlayerName } from "@shared/player-name";
 
 const TRIALIST_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -15,7 +17,8 @@ export class TrialistRequestError extends Error {
   }
 }
 
-function getApplicationUrl() {
+function getApplicationUrl(preferredUrl?: string) {
+  if (preferredUrl) return preferredUrl.replace(/\/$/, "");
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   if (process.env.REPLIT_DEV_DOMAIN) return `https://${process.env.REPLIT_DEV_DOMAIN}`;
   if (process.env.NODE_ENV === "production") return "https://team-hub-uk.replit.app";
@@ -160,6 +163,7 @@ export async function reviewTrialistRequest(params: {
   requestId: string;
   userId: string;
   decision: "approve" | "reject";
+  appUrl?: string;
 }) {
   const [request] = await db.select().from(trialistRequests)
     .where(eq(trialistRequests.id, params.requestId))
@@ -209,7 +213,7 @@ export async function reviewTrialistRequest(params: {
 
   try {
     const inviterName = [reviewer.firstName, reviewer.lastName].filter(Boolean).join(" ") || reviewer.email || "A team coach";
-    const webUrl = `${getApplicationUrl()}/team-invite?token=${encodeURIComponent(token)}`;
+    const webUrl = `${getApplicationUrl(params.appUrl)}/team-invite?token=${encodeURIComponent(token)}`;
     const appUrl = `teamhub://team-invite?token=${encodeURIComponent(token)}`;
     const safeTeamName = team.name.replace(/[\r\n]+/g, " ").trim();
     const text = `${inviterName} approved your family's request to trial with ${safeTeamName} on TeamHub. Sign in or create an account using ${request.email}, then add your child's details to accept.\n\nAccept invitation: ${webUrl}\nOpen in the TeamHub app: ${appUrl}\n\nThis single-use link expires in 7 days.`;
@@ -291,7 +295,7 @@ export async function acceptTrialistInvitation(params: {
     const [team] = await tx.select().from(teams).where(eq(teams.id, request.teamId)).limit(1);
     if (!user || !team) throw new TrialistRequestError("The invited team or account no longer exists", 404);
     if (!user.email || user.email.trim().toLowerCase() !== request.email) {
-      throw new TrialistRequestError(`Sign in using ${request.email} to accept this invitation`, 403);
+      throw new TrialistRequestError("Sign in with the invited email address to accept this invitation", 403);
     }
     if (user.clubId && user.clubId !== team.clubId) {
       throw new TrialistRequestError("This account already belongs to a different club", 403);
@@ -321,14 +325,17 @@ export async function acceptTrialistInvitation(params: {
     await tx.update(users).set({ roles, clubId: team.clubId, updatedAt: new Date() }).where(eq(users.id, user.id));
 
     const playerId = `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+    const named = splitPlayerName(params.dependentName);
     const [player] = await tx.insert(players).values({
       id: playerId,
-      name: params.dependentName.trim().replace(/\s+/g, " "),
+      name: named.name,
       dateOfBirth: params.dependentDateOfBirth,
       teamId: team.id,
       parentId: user.id,
       attendance: 0,
       totalEvents: 0,
+      firstName: named.firstName,
+      lastName: named.lastName,
     }).returning();
     await tx.insert(playerGuardians).values({ playerId, userId: user.id }).onConflictDoNothing();
     await tx.update(teams).set({ playerIds: [...new Set([...(team.playerIds || []), playerId])] }).where(eq(teams.id, team.id));
@@ -336,18 +343,21 @@ export async function acceptTrialistInvitation(params: {
       .where(eq(trialistRequests.id, request.id));
 
     return { role: "parent" as const, team, player, linkedExistingDependent: false, isTrialist: true };
+  }).then(async (result: { player: { id: string } }) => {
+    await markAcceptedTrialist(result.player.id);
+    return result;
   });
 }
 
 export async function getTrialistPlayerIds(teamId: string) {
   try {
-    const rows: { playerId: string | null }[] = await db.select({ playerId: trialistRequests.acceptedPlayerId })
-      .from(trialistRequests)
+    const rows = await db.select({ playerId: playerRegistrations.playerId })
+      .from(playerRegistrations)
       .where(and(
-        eq(trialistRequests.teamId, teamId),
-        eq(trialistRequests.status, "accepted"),
+        eq(playerRegistrations.teamId, teamId),
+        eq(playerRegistrations.membershipStatus, "trialist"),
       ));
-    return rows.flatMap(({ playerId }) => playerId ? [playerId] : []);
+    return rows.map(({ playerId }: { playerId: string }) => playerId);
   } catch (error: any) {
     if (error?.code === "42P01") return [];
     throw error;

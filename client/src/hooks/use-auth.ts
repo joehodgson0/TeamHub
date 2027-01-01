@@ -59,10 +59,7 @@ export function useAuth() {
 
   const switchActiveClub = async (clubId: string) => {
     await apiRequest("POST", "/api/auth/active-club", { clubId });
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user-session"] }),
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] }),
-    ]);
+    await queryClient.invalidateQueries();
   };
 
   const logout = async () => {
@@ -94,7 +91,7 @@ export function useAuth() {
     switchActiveClub,
     logout,
     // Helper method to check if user has a specific role
-    hasRole: (role: "coach" | "parent" | "admin" | "clubManager") => user?.roles?.includes(role) || false,
+    hasRole: (role: "coach" | "parent" | "admin" | "clubManager" | "finance" | "secretary" | "welfareOfficer") => user?.roles?.includes(role) || false,
     isAdmin: user?.roles?.includes("admin") || false,
     isClubManager: user?.roles?.includes("clubManager") || false,
   };

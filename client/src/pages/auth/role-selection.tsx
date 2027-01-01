@@ -10,6 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Users, Clipboard, Heart } from "lucide-react";
+import { productName } from "@/brand/product";
 
 export default function RoleSelection() {
   const [, setLocation] = useLocation();
@@ -42,7 +43,7 @@ export default function RoleSelection() {
       
       if (result.success) {
         toast({
-          title: "Welcome to TeamHub!",
+          title: `Welcome to ${productName}!`,
           description: "Your account has been set up successfully.",
         });
         // If parent was selected, take them to the dependent registration form
@@ -86,7 +87,7 @@ export default function RoleSelection() {
             <Users className="w-12 h-12 text-primary mx-auto" />
             <CardTitle className="text-2xl">Select Your Role</CardTitle>
             <CardDescription>
-              Choose how you'll be using TeamHub (you can select multiple roles)
+              Choose how you'll be using {productName} (you can select multiple roles)
             </CardDescription>
           </CardHeader>
           <CardContent>

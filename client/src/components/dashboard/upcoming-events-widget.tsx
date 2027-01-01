@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { getEventMeetTime } from "@shared/event-duration";
 import { getUnplayedMatchOutcomeLabel, isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { LocationMapLinks } from "@/components/events/location-map-links";
+import { eventMatchesTeamFilter, isClubWideEvent } from "@shared/club-event";
 
 export default function UpcomingEventsWidget() {
   const { user } = useAuth();
@@ -46,10 +47,10 @@ export default function UpcomingEventsWidget() {
     // Filter events based on user's teams
     if (user.roles.includes("coach") && teamsResponse?.teams) {
       const teamIds = teamsResponse.teams.map(team => team.id);
-      events = events.filter(event => teamIds.includes(event.teamId));
+      events = events.filter(event => eventMatchesTeamFilter(event, teamIds));
     } else if (user.roles.includes("parent") && playersResponse?.players) {
       const teamIds = playersResponse.players.map(player => player.teamId);
-      events = events.filter(event => teamIds.includes(event.teamId));
+      events = events.filter(event => eventMatchesTeamFilter(event, teamIds));
     }
 
     return events
@@ -144,10 +145,10 @@ export default function UpcomingEventsWidget() {
                       {getEventType(event)}
                     </Badge>
                   </div>
-                  {event.teamId && getTeamName(event.teamId) && (
+                  {(event.teamId || isClubWideEvent(event)) && (
                     <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Users className="h-3.5 w-3.5" />
-                      {getTeamName(event.teamId)}
+                      {isClubWideEvent(event) ? "Club-wide" : getTeamName(event.teamId)}
                     </p>
                   )}
                   {event.meetBeforeMinutes > 0 && (

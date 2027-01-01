@@ -7,6 +7,12 @@ import {
   feeAssignments,
   fees,
   memberFeeAssignments,
+  kitCatalogueVariants,
+  kitOrderLines,
+  kitOrders,
+  kitOrderStatusHistory,
+  membershipPaymentAllocations,
+  membershipPaymentScheduleItems,
   payments,
   refundRequests,
   stripeConnectedCustomers,
@@ -43,7 +49,7 @@ type PayableAssignment = {
 
 const DIRECT_ACCOUNT_API_VERSION = "2026-11-18.endive" as Stripe.LatestApiVersion;
 
-function directAccountOptions(stripeAccountId: string): Stripe.RequestOptions {
+export function directAccountOptions(stripeAccountId: string): Stripe.RequestOptions {
   return { stripeAccount: stripeAccountId };
 }
 
@@ -110,7 +116,7 @@ async function loadPayableAssignment(
   };
 }
 
-async function requireReadyDirectAccount(
+export async function requireReadyDirectAccount(
   stripe: Stripe,
   clubId: string,
   mode: PaymentMode,
@@ -137,7 +143,7 @@ async function requireReadyDirectAccount(
   return account.stripeAccountId;
 }
 
-async function createOrGetConnectedStripeCustomer(
+export async function createOrGetConnectedStripeCustomer(
   stripe: Stripe,
   userId: string,
   mode: PaymentMode,
@@ -249,7 +255,7 @@ function paymentMetadata(input: {
   };
 }
 
-function getModeOrThrow(): PaymentMode {
+export function getModeOrThrow(): PaymentMode {
   const mode = getConfiguredStripeMode();
   if (mode === "disabled") throw new Error("STRIPE_PAYMENTS_DISABLED");
   return mode;
@@ -261,7 +267,7 @@ function getConnectAccountCountry(): string {
   return country;
 }
 
-function getRequiredPublicConfig(credentials: Awaited<ReturnType<typeof getStripeCredentials>>) {
+export function getRequiredPublicConfig(credentials: Awaited<ReturnType<typeof getStripeCredentials>>) {
   if (!credentials.publishableKey || !isManagedStripeWebhookReady()) {
     throw new Error("STRIPE_CHECKOUT_NOT_READY");
   }
@@ -552,7 +558,9 @@ export async function finalizeStripePayment(input: {
   return db.transaction(async (tx: any) => {
     await tx.execute(sql`select id from payments where id = ${input.paymentId} for update`);
     const [payment] = await tx.select().from(payments).where(eq(payments.id, input.paymentId));
-    if (!payment || payment.provider !== "stripe") return null;
+    const membershipMock = payment?.provider === "manual" && Boolean(payment.membershipSubscriptionId);
+    const kitMock = payment?.provider === "manual" && Boolean(payment.kitOrderId);
+    if (!payment || (payment.provider !== "stripe" && !membershipMock && !kitMock)) return null;
     if (!shouldFinalizePayment(payment.status)) {
       if (
         input.stripeProcessingFeeAmount !== undefined
@@ -602,6 +610,58 @@ export async function finalizeStripePayment(input: {
           paidAt: status === "paid" ? new Date() : null,
         }).where(eq(memberFeeAssignments.id, assignment.id));
       }
+    } else if (payment.membershipSubscriptionId) {
+      const allocations = await tx.select().from(membershipPaymentAllocations)
+        .where(eq(membershipPaymentAllocations.paymentId, payment.id));
+      for (const allocation of allocations) {
+        if (allocation.appliedAt) continue;
+        await tx.execute(sql`select id from membership_payment_schedule_items where id = ${allocation.scheduleItemId} for update`);
+        const [item] = await tx.select().from(membershipPaymentScheduleItems)
+          .where(eq(membershipPaymentScheduleItems.id, allocation.scheduleItemId));
+        if (!item || item.status === "cancelled") continue;
+        const amountPaidPence = Math.min(item.amountPence, item.amountPaidPence + allocation.amountPence);
+        await tx.update(membershipPaymentScheduleItems).set({
+          amountPaidPence,
+          status: amountPaidPence >= item.amountPence ? "paid" : item.status === "overdue" ? "overdue" : "pending",
+          lastFailureAt: null,
+          lastFailureMessage: null,
+          updatedAt: new Date(),
+        }).where(eq(membershipPaymentScheduleItems.id, item.id));
+        await tx.update(membershipPaymentAllocations).set({
+          appliedAt: new Date(),
+        }).where(eq(membershipPaymentAllocations.id, allocation.id));
+      }
+    } else if (payment.kitOrderId) {
+      await tx.execute(sql`select id from kit_orders where id = ${payment.kitOrderId} for update`);
+      const [order] = await tx.select().from(kitOrders).where(eq(kitOrders.id, payment.kitOrderId));
+      if (order && order.paymentStatus === "pending_payment") {
+        const lines = await tx.select().from(kitOrderLines).where(eq(kitOrderLines.orderId, order.id));
+        for (const line of lines) {
+          if (line.fulfilmentMode !== "stock" || !line.variantId) continue;
+          await tx.execute(sql`select id from kit_catalogue_variants where id = ${line.variantId} for update`);
+          const [variant] = await tx.select().from(kitCatalogueVariants).where(eq(kitCatalogueVariants.id, line.variantId));
+          if (!variant) continue;
+          const nextStock = Math.max(0, (variant.stockQuantity ?? 0) - line.quantity);
+          await tx.update(kitCatalogueVariants).set({ stockQuantity: nextStock }).where(eq(kitCatalogueVariants.id, variant.id));
+        }
+        await tx.update(kitOrders).set({
+          paymentStatus: "paid",
+          fulfilmentStatus: "awaiting_fulfilment",
+          amountPaidPence: payment.amount,
+          paidAt: new Date(),
+          updatedAt: new Date(),
+        }).where(eq(kitOrders.id, order.id));
+        await tx.insert(kitOrderStatusHistory).values({
+          id: `khist_${randomUUID()}`,
+          orderId: order.id,
+          actorUserId: order.parentUserId,
+          fromPaymentStatus: order.paymentStatus,
+          toPaymentStatus: "paid",
+          fromFulfilmentStatus: order.fulfilmentStatus,
+          toFulfilmentStatus: "awaiting_fulfilment",
+          note: "Verified payment recorded",
+        });
+      }
     }
     return payment;
   });
@@ -615,7 +675,11 @@ export async function applyStripeRefundTotal(input: {
   stripeProcessingFeeAmount?: number;
 }) {
   const [payment] = await db.select().from(payments).where(and(
-    eq(payments.provider, "stripe"),
+    or(
+      eq(payments.provider, "stripe"),
+      and(eq(payments.provider, "manual"), sql`${payments.membershipSubscriptionId} is not null`),
+      and(eq(payments.provider, "manual"), sql`${payments.kitOrderId} is not null`),
+    ),
     ...(input.stripeAccountId ? [eq(payments.stripeAccountId, input.stripeAccountId)] : []),
     or(
       eq(payments.providerSessionId, input.paymentIntentId),
@@ -674,6 +738,36 @@ export async function applyStripeRefundTotal(input: {
           paidAt: amountPaid >= assignment.amountDue ? assignment.paidAt : null,
         }).where(eq(memberFeeAssignments.id, assignment.id));
       }
+    } else if (current.membershipSubscriptionId) {
+      const allocations = await tx.select().from(membershipPaymentAllocations)
+        .where(eq(membershipPaymentAllocations.paymentId, current.id));
+      let remaining = refundLedger.refundDelta;
+      for (const allocation of [...allocations].reverse()) {
+        if (remaining <= 0) break;
+        await tx.execute(sql`select id from membership_payment_schedule_items where id = ${allocation.scheduleItemId} for update`);
+        const [item] = await tx.select().from(membershipPaymentScheduleItems)
+          .where(eq(membershipPaymentScheduleItems.id, allocation.scheduleItemId));
+        if (!item) continue;
+        const take = Math.min(remaining, allocation.amountPence, item.amountPaidPence);
+        if (take <= 0) continue;
+        const amountPaidPence = item.amountPaidPence - take;
+        await tx.update(membershipPaymentScheduleItems).set({
+          amountPaidPence,
+          status: item.status === "cancelled"
+            ? "cancelled"
+            : amountPaidPence >= item.amountPence
+              ? "paid"
+              : item.status === "overdue" ? "overdue" : "pending",
+          updatedAt: new Date(),
+        }).where(eq(membershipPaymentScheduleItems.id, item.id));
+        remaining -= take;
+      }
+    } else if (current.kitOrderId && refundLedger.status === "refunded") {
+      await tx.update(kitOrders).set({
+        paymentStatus: "refunded",
+        fulfilmentStatus: "cancelled",
+        updatedAt: new Date(),
+      }).where(eq(kitOrders.id, current.kitOrderId));
     }
 
     if (input.refundIds?.length) {
@@ -722,6 +816,24 @@ export async function confirmStripePaymentIntent(input: {
   const balanceTransaction = charge && typeof charge.balance_transaction === "object"
     ? charge.balance_transaction
     : null;
+  if (payment.membershipSubscriptionId) {
+    const { settleVerifiedMembershipPayment } = await import("../services/membershipPaymentService");
+    return settleVerifiedMembershipPayment({
+      paymentId: payment.id,
+      providerPaymentId: intent.id,
+      receiptUrl: charge ? charge.receipt_url : null,
+      stripeProcessingFeeAmount: balanceTransaction?.fee,
+    });
+  }
+  if (payment.kitOrderId) {
+    const { settleVerifiedKitPayment } = await import("../services/kitShopService");
+    return settleVerifiedKitPayment({
+      paymentId: payment.id,
+      providerPaymentId: intent.id,
+      receiptUrl: charge ? charge.receipt_url : null,
+      stripeProcessingFeeAmount: balanceTransaction?.fee,
+    });
+  }
   const finalized = await finalizeStripePayment({
     paymentId: payment.id,
     providerPaymentId: intent.id,

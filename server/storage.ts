@@ -1,4 +1,5 @@
 import { users, clubs, clubMemberships, teams, players, playerGuardians, events, posts, matchResults, fees, feeAssignments, payments, feeSchedules, feeEnrollments, type User, type UpsertUser, type Club, type Team, type Player, type Event, type Post, type MatchResult, type InsertClub, type InsertTeam, type InsertPlayer, type InsertEvent, type InsertPost, type InsertMatchResult, type Fee, type InsertFee, type FeeAssignment, type InsertFeeAssignment, type Payment, type InsertPayment, type FeeSchedule, type InsertFeeSchedule, type FeeEnrollment, type InsertFeeEnrollment, type ClubRole, type ClubMembership } from "@shared/schema";
+import { isClubWideStaffRole } from "@shared/staff-permissions";
 import { db } from "./db";
 import { eq, and, gt, inArray, or, isNull, lt, lte, sql } from "drizzle-orm";
 import { dependentDateKey, isSameDependentIdentity, normalizeDependentName } from "./services/dependentIdentity";
@@ -48,6 +49,7 @@ export interface IStorage {
   getEvent(id: string): Promise<Event | undefined>;
   getEvents(): Promise<Event[]>;
   getEventsByTeamId(teamId: string): Promise<Event[]>;
+  getEventsByClubId(clubId: string): Promise<Event[]>;
   getUpcomingEvents(teamId?: string): Promise<Event[]>;
   createEvent(insertEvent: InsertEvent): Promise<Event>;
   createEvents(insertEvents: InsertEvent[]): Promise<Event[]>;
@@ -184,15 +186,23 @@ export class DatabaseStorage implements IStorage {
 
       if (activeMembershipRoles) {
         roles = [...activeMembershipRoles, ...(user.roles?.includes("admin") ? ["admin"] : [])];
+        if (user.roles?.includes("finance") || activeMembershipRoles.includes("finance")) {
+          roles = [...new Set([...roles, "finance"])];
+        }
+        const clubWideStaff = activeMembershipRoles.some((role) => isClubWideStaffRole(role));
         if (activeMembershipRoles.includes("clubManager")) {
-          // A club manager receives coach-level tools only inside the selected club.
+          // Club managers receive coach-level tools only inside the selected club.
           roles = [...new Set([...roles, "coach"])];
+        }
+        if (clubWideStaff) {
           teamIds = (await db.select({ id: teams.id }).from(teams).where(eq(teams.clubId, activeClubId)))
             .map((team) => team.id);
         }
       }
     } else if (user.roles?.includes("admin")) {
       roles = ["admin"];
+    } else if (user.roles?.includes("finance")) {
+      roles = ["finance"];
     }
     return {
       ...this.normalizeUser(user),
@@ -530,6 +540,8 @@ export class DatabaseStorage implements IStorage {
       opponent: event.opponent || undefined,
       additionalInfo: event.additionalInfo || undefined,
       homeAway: event.homeAway || undefined,
+      teamId: event.teamId || null,
+      clubId: event.clubId || null,
       result: event.result || undefined
     };
   }
@@ -547,6 +559,15 @@ export class DatabaseStorage implements IStorage {
   async getEventsByTeamId(teamId: string): Promise<Event[]> {
     const events_data = await db.select().from(events).where(eq(events.teamId, teamId));
     return events_data.map(event => this.normalizeEvent(event));
+  }
+
+  async getEventsByClubId(clubId: string): Promise<Event[]> {
+    const clubTeams = await this.getTeamsByClubId(clubId);
+    const teamIds = clubTeams.map((team) => team.id);
+    const events_data = await db.select().from(events);
+    return events_data
+      .filter((event) => event.clubId === clubId || (event.teamId != null && teamIds.includes(event.teamId)))
+      .map((event) => this.normalizeEvent(event));
   }
 
   async getUpcomingEvents(teamId?: string): Promise<Event[]> {

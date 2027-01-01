@@ -41,10 +41,10 @@ export default function EventsStats() {
     // Filter by user's teams
     if (user.roles.includes("coach") && teamsResponse?.teams) {
       const teamIds = teamsResponse.teams.map(team => team.id);
-      events = events.filter(event => teamIds.includes(event.teamId));
+      events = events.filter(event => !event.teamId || teamIds.includes(event.teamId));
     } else if (user.roles.includes("parent") && playersResponse?.players) {
       const teamIds = playersResponse.players.map(player => player.teamId);
-      events = events.filter(event => teamIds.includes(event.teamId));
+      events = events.filter(event => !event.teamId || teamIds.includes(event.teamId));
     }
 
     // No-score match outcomes should not inflate attendance or pending-result stats.

@@ -5,7 +5,10 @@ import cookieParser from "cookie-parser";
 import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
+import { startMessagingDeliveryService } from "./services/messagingService";
+import { startMembershipPaymentReminderService } from "./services/membershipPaymentReminderService";
 import { initializeStripeConnect } from "./stripeClient";
+import { TIDI_PRODUCTION_ORIGINS } from "@shared/brand";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -20,6 +23,11 @@ function log(message: string, source = "express") {
 }
 
 const app = express();
+const appRole = process.env.APP_ROLE || "combined";
+
+app.get("/healthz", (_req, res) => {
+  res.json({ healthy: true, role: appRole });
+});
 
 // Security middleware
 app.use(helmet({
@@ -61,8 +69,12 @@ const allowedOrigins = [
   // Local development
   'http://localhost:3000',
   'http://localhost:5000',
+  'http://localhost:5174',
   'http://127.0.0.1:3000',
   'http://127.0.0.1:5000',
+  'http://127.0.0.1:5174',
+  ...TIDI_PRODUCTION_ORIGINS,
+  ...(process.env.CORS_EXTRA_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean),
 ].filter(Boolean) as string[];
 
 app.use(cors({
@@ -88,7 +100,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'stripe-signature']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Brand', 'stripe-signature']
 }));
 
 // Raw body handling for Stripe webhooks (must be before express.json())
@@ -99,7 +111,12 @@ app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
 // CSRF protection for state-changing requests
-const csrfProtection = csrf({ cookie: true });
+const crossSiteSessions = process.env.SESSION_CROSS_SITE === "true";
+const csrfProtection = csrf({
+  cookie: crossSiteSessions
+    ? { httpOnly: true, sameSite: "none", secure: true }
+    : true,
+});
 app.use((req, res, next) => {
   // Skip CSRF entirely for these cases:
   // 1. Mobile app requests (no origin or specific header)
@@ -250,7 +267,11 @@ function setupProductionBuild() {
     console.log('[startup] Routes registered successfully');
 
     startFeeReminderService();
+    startMembershipPaymentReminderService();
     console.log('[startup] Fee reminder background service started');
+
+    startMessagingDeliveryService();
+    console.log('[startup] Messaging delivery background service started');
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
@@ -268,6 +289,15 @@ function setupProductionBuild() {
       const { setupVite } = await import("./vite");
       await setupVite(app, server);
       console.log('[startup] Vite development server ready');
+    } else if (appRole === "api") {
+      console.log('[startup] API-only deployment; static website serving is disabled');
+      app.use((req, res) => {
+        res.status(404).json({
+          message: req.path.startsWith("/api")
+            ? "API route not found"
+            : "This deployment serves the TeamHub API only.",
+        });
+      });
     } else {
       console.log('[startup] Setting up static file serving for production...');
       setupProductionBuild();

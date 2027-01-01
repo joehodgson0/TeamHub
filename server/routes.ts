@@ -27,9 +27,35 @@ import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
 import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
+import { registerBrandRoutes } from "./brandRoutes";
+import { userWithoutSecret } from "./userResponse";
 import { cancelClubFeeAssignment, createClubFeePlan, deactivateClubFeePlan, getClubFeeOverview, getClubFeePlans, getMyFeeAssignments } from "./services/clubFeeService";
 import { decideCoachRefund, deleteMockPaymentMethod, getClubRefundRequests, getMockPaymentMethods, getMyRefundRequests, processMockPayment, requestCoachRefund, saveMockPaymentMethod } from "./services/mockPaymentsService";
 import { canCoachReviewTrialistInvite, canParentRequestTrialistInvite } from "./services/trialistAccessPolicy";
+import { registerSessionHandoffRoutes } from "./sessionHandoffRoutes";
+import { getWebsiteOriginFromRequest } from "./websiteOrigins";
+import { registerRegistrationRoutes } from "./registrationRoutes";
+import { registerSquadNumberRoutes } from "./squadNumberRoutes";
+import { registerMembershipPackageRoutes } from "./membershipPackageRoutes";
+import { registerMembershipPaymentRoutes } from "./membershipPaymentRoutes";
+import { registerAdminDashboardRoutes } from "./adminDashboardRoutes";
+import { registerMessagingRoutes } from "./messagingRoutes";
+import { registerLegacyPostRoutes } from "./legacyPostRoutes";
+import { registerStaffRoleRoutes } from "./staffRoleRoutes";
+import { registerKitShopRoutes } from "./kitShopRoutes";
+import { actorHasClubPermission, canViewPlayerMedical, isClubWideStaff, loadActor, membershipRolesForClub } from "./services/clubAccess";
+import { minimisePlayerFields } from "@shared/staff-permissions";
+import { startPlayerRegistration } from "./services/registrationService";
+import { RegistrationError } from "./services/registrationErrors";
+import { filterEventsForUser, filterMatchResultsForUser, getVisibleEventForUser, listVisibleEventsForUser } from "./services/eventVisibilityService";
+import {
+  ClubCalendarError,
+  clubWideEventRequestSchema,
+  createClubWideEvent,
+  deleteClubWideEvent,
+  listClubCalendarForUser,
+  updateClubWideEvent,
+} from "./services/clubCalendarService";
 
 const passwordResetRequests = new Map<string, { count: number; resetAt: number }>();
 const PASSWORD_RESET_WINDOW_MS = 15 * 60 * 1000;
@@ -75,6 +101,17 @@ function canRequestPasswordReset(key: string): boolean {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup Replit Auth - referenced from javascript_log_in_with_replit blueprint
   await setupAuth(app);
+  registerSessionHandoffRoutes(app);
+  registerBrandRoutes(app);
+  registerRegistrationRoutes(app);
+  registerSquadNumberRoutes(app);
+  registerMembershipPackageRoutes(app);
+  registerMembershipPaymentRoutes(app);
+  registerAdminDashboardRoutes(app);
+  registerMessagingRoutes(app);
+  registerLegacyPostRoutes(app);
+  registerStaffRoleRoutes(app);
+  registerKitShopRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
@@ -89,7 +126,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     ) === true;
   };
 
-  const getAppBaseUrl = (): string => {
+  const getAppBaseUrl = (req?: any): string => {
+    const websiteOrigin = req ? getWebsiteOriginFromRequest(req) : null;
+    if (websiteOrigin) return websiteOrigin;
+
     const configuredDomain = process.env.REPLIT_DOMAINS?.split(",")[0]?.trim();
     const developmentUrl = configuredDomain
       ? `https://${configuredDomain}`
@@ -164,37 +204,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     const team = await storage.getTeamByCode(parsed.data.teamCode);
     if (!team) return { status: 404, error: "No team found with that code" } as const;
-    if (parent.clubId && parent.clubId !== team.clubId) {
-      return { status: 400, error: "All dependants must join teams from the same club" } as const;
+    try {
+      const created = await startPlayerRegistration({
+        parentUserId: userId,
+        name: parsed.data.name,
+        dateOfBirth: parsed.data.dateOfBirth,
+        teamCode: parsed.data.teamCode,
+      });
+      return { status: 200, player: created.player, team: created.team } as const;
+    } catch (error) {
+      if (error instanceof RegistrationError) {
+        return {
+          status: error.statusCode,
+          error: error.message,
+          code: error.statusCode === 409 ? "DUPLICATE_DEPENDANT" : undefined,
+        } as const;
+      }
+      throw error;
     }
-
-    const duplicate = await storage.findDuplicatePlayer(
-      team.id,
-      parsed.data.name,
-      parsed.data.dateOfBirth,
-    );
-    if (duplicate) {
-      return {
-        status: 409,
-        error: "This dependant is already registered with the team. Ask an existing parent or the team coach to link your account instead.",
-        code: "DUPLICATE_DEPENDANT",
-      } as const;
-    }
-
-    if (!parent.clubId) await storage.updateUser(userId, { clubId: team.clubId });
-    const player = await storage.createPlayer({
-      id: `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
-      name: parsed.data.name.replace(/\s+/g, " "),
-      dateOfBirth: parsed.data.dateOfBirth,
-      teamId: team.id,
-      parentId: userId,
-      attendance: 0,
-      totalEvents: 0,
-    });
-    await storage.updateTeam(team.id, {
-      playerIds: [...new Set([...(team.playerIds || []), player.id])],
-    });
-    return { status: 200, player, team } as const;
   };
 
   const updateClubRoleSelection = async (userId: string, rawRoles: unknown) => {
@@ -203,9 +230,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const user = await storage.getUser(userId);
     if (!user) return { error: "User not found" } as const;
     const existingMembership = user.clubMemberships?.find((membership) => membership.clubId === user.activeClubId);
+    const preservedStaffRoles = (existingMembership?.roles || []).filter((role) => role !== "coach" && role !== "parent");
     const roles = [
       ...parsed.data.roles,
-      ...(existingMembership?.roles.includes("clubManager") ? ["clubManager" as const] : []),
+      ...preservedStaffRoles,
     ];
     if (user.activeClubId) {
       await storage.upsertClubMembership(userId, user.activeClubId, roles);
@@ -267,14 +295,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       
       const user = await storage.upsertUser(userData);
-      await sendWelcomeEmailOnce(user.id).catch((error) => {
+      await sendWelcomeEmailOnce(user.id, getWebsiteOriginFromRequest(req) || undefined).catch((error) => {
         console.error("[welcome-email] Registration succeeded but welcome email processing failed:", error);
       });
       
       // Create session by setting req.user for traditional auth
       req.session.userId = user.id;
       
-      res.json({ success: true, user: { ...user, password: undefined } });
+      res.json({ success: true, user: userWithoutSecret(user) });
     } catch (error) {
       console.error('Register error:', error);
       res.status(500).json({ success: false, error: 'Failed to register user' });
@@ -311,7 +339,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Create session
       req.session.userId = user.id;
 
-      res.json({ success: true, user: { ...user, password: undefined } });
+      res.json({ success: true, user: userWithoutSecret(user) });
     } catch (error) {
       console.error('Login error:', error);
       res.status(500).json({ success: false, error: 'Database connection error. Please try again.' });
@@ -331,7 +359,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(429).json({ success: false, error: "Too many requests. Please try again later." });
       }
 
-      await requestPasswordReset(parsed.data.email);
+      await requestPasswordReset(parsed.data.email, getWebsiteOriginFromRequest(req) || undefined);
       return res.json({ success: true, message: genericMessage });
     } catch (error) {
       console.error("Forgot password error:", error);
@@ -457,7 +485,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: 'Unauthorized' });
       }
       
-      res.json({ ...user, password: undefined });
+      res.json(userWithoutSecret(user));
     } catch (error) {
       console.error('Get user session error:', error);
       res.status(500).json({ success: false, error: 'Failed to fetch user' });
@@ -469,7 +497,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user.claims.sub;
       const user = await storage.getUser(userId);
-      res.json(user);
+      res.json(userWithoutSecret(user));
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -533,7 +561,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId = created.id;
         user = created;
         req.session.userId = created.id;
-        await sendWelcomeEmailOnce(created.id).catch((error) => {
+        await sendWelcomeEmailOnce(created.id, getWebsiteOriginFromRequest(req) || undefined).catch((error) => {
           console.error("[welcome-email] Manager application account created but email processing failed:", error);
         });
       }
@@ -625,7 +653,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const hasMembership = user.clubMemberships?.some((membership) => membership.clubId === club.id);
     if (!isAdmin && !hasMembership) return res.status(403).json({ success: false, error: "You do not belong to this club" });
     const updated = await storage.updateUser(userId, { activeClubId: club.id });
-    res.json({ success: true, user: updated });
+    res.json({ success: true, user: userWithoutSecret(updated) });
   });
 
   // Session-based role update for username/password users
@@ -638,7 +666,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.session.userId;
       const result = await updateClubRoleSelection(userId, req.body?.roles);
       if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user });
+      res.json({ success: true, user: userWithoutSecret(result.user) });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -654,7 +682,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const result = await updateClubRoleSelection(userId, req.body?.roles);
       if ("error" in result) return res.status(result.error === "User not found" ? 404 : 400).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user });
+      res.json({ success: true, user: userWithoutSecret(result.user) });
     } catch (error) {
       console.error("Update roles error:", error);
       res.status(500).json({ success: false, error: "Failed to update roles" });
@@ -677,7 +705,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const result = await associateUserWithClub(userId, clubCode);
       if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user, clubName: result.clubName });
+      res.json({ success: true, user: userWithoutSecret(result.user), clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -696,7 +724,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const result = await associateUserWithClub(userId, clubCode);
       if ("error" in result) return res.status(result.status).json({ success: false, error: result.error });
-      res.json({ success: true, user: result.user, clubName: result.clubName });
+      res.json({ success: true, user: userWithoutSecret(result.user), clubName: result.clubName });
     } catch (error) {
       console.error("Associate club error:", error);
       res.status(500).json({ success: false, error: "Failed to associate with club" });
@@ -801,6 +829,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/clubs/:clubId/calendar", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const events = await listClubCalendarForUser(userId, req.params.clubId);
+      res.json({ success: true, events });
+    } catch (error) {
+      if (error instanceof ClubCalendarError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
+      console.error("Get club calendar error:", error);
+      res.status(500).json({ success: false, error: "Failed to fetch club calendar" });
+    }
+  });
+
+  app.post("/api/clubs/:clubId/events", async (req: any, res) => {
+    try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const parsed = clubWideEventRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid event details",
+        });
+      }
+      const event = await createClubWideEvent({
+        actorUserId: userId,
+        clubId: req.params.clubId,
+        ...parsed.data,
+      });
+      res.status(201).json({ success: true, event });
+    } catch (error) {
+      if (error instanceof ClubCalendarError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
+      console.error("Create club-wide event error:", error);
+      res.status(500).json({ success: false, error: "Failed to create club-wide event" });
+    }
+  });
+
   app.post("/api/teams", async (req: any, res) => {
     try {
       const { name, ageGroup } = req.body;
@@ -891,6 +960,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: parsed.data.role,
         invitedBy: userId,
         inviterName,
+        appUrl: getWebsiteOriginFromRequest(req) || undefined,
       });
       res.status(201).json({ success: true, expiresAt: invitation.expiresAt });
     } catch (error) {
@@ -998,6 +1068,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         requestId: request.id,
         userId,
         decision: body.data.decision,
+        appUrl: getWebsiteOriginFromRequest(req) || undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) {
@@ -1103,11 +1174,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const user = await storage.getUser(userId);
-      if (!user || user.clubId !== clubId) {
+      const belongsToClub = Boolean(
+        user && (
+          user.clubId === clubId ||
+          user.activeClubId === clubId ||
+          user.clubMemberships?.some((membership) => membership.clubId === clubId)
+        ),
+      );
+      if (!user || !belongsToClub) {
         return res.status(403).json({ success: false, error: "Access denied to this club" });
       }
 
-      let teams = [];
+      let teams: Awaited<ReturnType<typeof storage.getTeamsByClubId>> = [];
+
+      if (user.roles?.includes("admin") || user.roles?.includes("clubManager") || user.clubMemberships?.some((membership) => membership.clubId === clubId && membership.roles.includes("clubManager"))) {
+        teams = await storage.getTeamsByClubId(clubId);
+      }
 
       // Role-based team filtering
       if (user.roles?.includes("coach")) {
@@ -1135,7 +1217,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      res.json({ success: true, teams });
+      const uniqueTeams = teams.filter((team, index, self) => index === self.findIndex((entry) => entry.id === team.id));
+      res.json({ success: true, teams: uniqueTeams });
     } catch (error) {
       console.error("Get teams by club error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch teams" });
@@ -1270,7 +1353,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const user = await storage.getUser(userId);
       const canManageAsCoach = Boolean(user?.roles?.includes("coach") && user.teamIds?.includes(existing.teamId));
-      if (!canManageAsCoach && !(await storage.isPlayerGuardian(id, userId))) {
+      const isGuardian = await storage.isPlayerGuardian(id, userId);
+      if (!canManageAsCoach && !isGuardian) {
         return res.status(403).json({ success: false, error: "You cannot edit this dependant" });
       }
 
@@ -1300,17 +1384,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (country !== undefined) updates.country = country;
       if (consentPhotograph !== undefined) updates.consentPhotograph = consentPhotograph;
       if (consentSocialMedia !== undefined) updates.consentSocialMedia = consentSocialMedia;
-      if (consentMedical !== undefined) updates.consentMedical = consentMedical;
-      if (additionalRequirements !== undefined) updates.additionalRequirements = additionalRequirements;
-      if (declaredLearningDisability !== undefined) updates.declaredLearningDisability = declaredLearningDisability;
-      if (additionalInformation !== undefined) updates.additionalInformation = additionalInformation;
-      if (doctorName !== undefined) updates.doctorName = doctorName;
-      if (doctorPhone !== undefined) updates.doctorPhone = doctorPhone;
-      if (doctorAddress !== undefined) updates.doctorAddress = doctorAddress;
+      const team = await storage.getTeam(existing.teamId);
+      const clubId = team?.clubId || user?.activeClubId || user?.clubId || "";
+      const canWriteMedical = isGuardian || canViewPlayerMedical(user, clubId);
+      if (canWriteMedical) {
+        if (consentMedical !== undefined) updates.consentMedical = consentMedical;
+        if (additionalRequirements !== undefined) updates.additionalRequirements = additionalRequirements;
+        if (declaredLearningDisability !== undefined) updates.declaredLearningDisability = declaredLearningDisability;
+        if (additionalInformation !== undefined) updates.additionalInformation = additionalInformation;
+        if (doctorName !== undefined) updates.doctorName = doctorName;
+        if (doctorPhone !== undefined) updates.doctorPhone = doctorPhone;
+        if (doctorAddress !== undefined) updates.doctorAddress = doctorAddress;
+      }
       if (emergencyContacts !== undefined) updates.emergencyContacts = emergencyContacts;
 
       const updated = await storage.updatePlayer(id, updates);
-      res.json({ success: true, player: updated });
+      res.json({
+        success: true,
+        player: updated
+          ? minimisePlayerFields(updated as unknown as Record<string, unknown>, membershipRolesForClub(user, clubId), { fullAccess: isGuardian })
+          : updated,
+      });
     } catch (error) {
       console.error("Update player error:", error);
       res.status(500).json({ success: false, error: "Failed to update player" });
@@ -1448,7 +1542,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const canViewTeamPlayers = Boolean(
         user && (
           (user.roles?.includes("coach") && user.teamIds?.includes(teamId)) ||
-          (user.roles?.includes("admin") && user.clubId === team.clubId)
+          (user.roles?.includes("admin") && user.clubId === team.clubId) ||
+          (isClubWideStaff(user, team.clubId) && actorHasClubPermission(user, team.clubId, "registrations.view"))
         ),
       );
       if (!canViewTeamPlayers) {
@@ -1457,9 +1552,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const players = await storage.getPlayersByTeamId(teamId);
       const trialistPlayerIds = new Set(await getTrialistPlayerIds(teamId));
+      const actor = user || await loadActor(userId);
       res.json({
         success: true,
-        players: players.map((player) => ({ ...player, isTrialist: trialistPlayerIds.has(player.id) })),
+        players: players.map((player) => ({
+          ...minimisePlayerFields(player as unknown as Record<string, unknown>, membershipRolesForClub(actor, team.clubId)),
+          isTrialist: trialistPlayerIds.has(player.id),
+        })),
       });
     } catch (error) {
       console.error("Get players by team error:", error);
@@ -1468,9 +1567,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Event routes
-  app.get("/api/events", async (req, res) => {
+  app.get("/api/events", async (req: any, res) => {
     try {
-      const events = await storage.getEvents();
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const events = await filterEventsForUser(userId, await storage.getEvents());
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get events error:", error);
@@ -1523,9 +1624,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         index === self.findIndex(e => e.id === event.id)
       );
       
-      console.log(`[events/upcoming-session] Returning ${uniqueEvents.length} events`);
+      const clubWideEvents = (await listVisibleEventsForUser(userId)).filter((event) => !event.teamId);
+      const mergedEvents = [...uniqueEvents, ...clubWideEvents].filter((event, index, self) =>
+        index === self.findIndex((entry) => entry.id === event.id)
+      );
+      const visibleEvents = await filterEventsForUser(userId, mergedEvents);
+      console.log(`[events/upcoming-session] Returning ${visibleEvents.length} events`);
       
-      res.json({ success: true, events: uniqueEvents });
+      res.json({ success: true, events: visibleEvents });
     } catch (error) {
       console.error("Get upcoming events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch upcoming events" });
@@ -1542,8 +1648,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.session.userId;
       const user = await storage.getUser(userId);
       
-      console.log(`[events/all-session] User: ${user?.email}, roles: ${user?.roles}, teamIds: ${JSON.stringify(user?.teamIds)}`);
-      
       if (!user) {
         return res.json({ success: true, events: [] });
       }
@@ -1552,10 +1656,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // For coaches: get events only from teams they manage (user.teamIds)
       if (user.roles.includes("coach") && user.teamIds.length > 0) {
-        console.log(`[events/all-session] Coach branch: fetching events for teams ${JSON.stringify(user.teamIds)}`);
         for (const teamId of user.teamIds) {
           const teamEvents = await storage.getEventsByTeamId(teamId);
-          console.log(`[events/all-session] Team ${teamId}: found ${teamEvents.length} events`);
           allEvents.push(...teamEvents);
         }
       }
@@ -1564,10 +1666,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.roles.includes("parent")) {
         const players = await storage.getPlayersByParentId(user.id);
         const playerTeamIds = players.map((player: any) => player.teamId);
-        console.log(`[events/all-session] Parent branch: fetching events for teams ${JSON.stringify(playerTeamIds)}`);
         for (const teamId of playerTeamIds) {
           const teamEvents = await storage.getEventsByTeamId(teamId);
-          console.log(`[events/all-session] Team ${teamId}: found ${teamEvents.length} events`);
           allEvents.push(...teamEvents);
         }
       }
@@ -1577,11 +1677,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         index === self.findIndex(e => e.id === event.id)
       );
       
-      uniqueEvents.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+      const clubWideEvents = (await listVisibleEventsForUser(userId)).filter((event) => !event.teamId);
+      const mergedEvents = [...uniqueEvents, ...clubWideEvents].filter((event, index, self) =>
+        index === self.findIndex((entry) => entry.id === event.id)
+      );
+      mergedEvents.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
       
-      console.log(`[events/all-session] Returning ${uniqueEvents.length} events`);
-      
-      res.json({ success: true, events: uniqueEvents });
+      const visibleEvents = await filterEventsForUser(userId, mergedEvents);
+      res.json({ success: true, events: visibleEvents });
     } catch (error) {
       console.error("Get all events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch events" });
@@ -1611,17 +1714,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         index === self.findIndex(e => e.id === event.id)
       );
       
-      res.json({ success: true, events: uniqueEvents });
+      const clubWideEvents = (await listVisibleEventsForUser(userId)).filter((event) => !event.teamId);
+      const mergedEvents = [...uniqueEvents, ...clubWideEvents].filter((event, index, self) =>
+        index === self.findIndex((entry) => entry.id === event.id)
+      );
+      res.json({ success: true, events: await filterEventsForUser(userId, mergedEvents) });
     } catch (error) {
       console.error("Get upcoming events error:", error);
       res.status(500).json({ success: false, error: "Failed to fetch upcoming events" });
     }
   });
 
-  app.get("/api/events/upcoming/:teamId", async (req, res) => {
+  app.get("/api/events/upcoming/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const events = await storage.getUpcomingEvents(teamId);
+      const events = await filterEventsForUser(userId, await storage.getUpcomingEvents(teamId));
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get upcoming events error:", error);
@@ -1629,10 +1738,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/events/team/:teamId", async (req, res) => {
+  app.get("/api/events/team/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const events = await storage.getEventsByTeamId(teamId);
+      const events = await filterEventsForUser(userId, await storage.getEventsByTeamId(teamId));
       res.json({ success: true, events });
     } catch (error) {
       console.error("Get events by team error:", error);
@@ -1652,6 +1763,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!event) return res.status(404).json({ success: false, error: "Event not found" });
       if (!user) return res.status(401).json({ success: false, error: "Unauthorized" });
 
+      if (!event.teamId) {
+        return res.status(400).json({ success: false, error: "Club-wide events do not have a team player list" });
+      }
+
       const team = await storage.getTeamById(event.teamId);
       const canViewAsCoach = user.roles?.includes("coach") && user.teamIds?.includes(event.teamId);
       const canViewAsAdmin = user.roles?.includes("admin") && team && user.clubId === team.clubId;
@@ -1663,6 +1778,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!canViewAsCoach && !canViewAsAdmin && !canViewAsParent) {
         return res.status(403).json({ success: false, error: "You do not have access to this event's player list" });
+      }
+      if (!(await getVisibleEventForUser(userId, event.id))) {
+        return res.status(404).json({ success: false, error: "Event not found" });
       }
 
       const players = await storage.getPlayersByTeamId(event.teamId);
@@ -1677,10 +1795,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/events/:id", async (req, res) => {
+  app.get("/api/events/:id", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { id } = req.params;
-      const event = await storage.getEvent(id);
+      const event = await getVisibleEventForUser(userId, id);
       
       if (!event) {
         return res.status(404).json({ success: false, error: "Event not found" });
@@ -1718,10 +1838,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ success: false, error: "You can only create events for your own team" });
       }
 
+      const team = await storage.getTeam(eventData.teamId);
+      if (!team) {
+        return res.status(400).json({ success: false, error: "Team not found" });
+      }
+
       const createdAt = new Date();
       const weeklyTimes = buildWeeklyEventTimes(eventData.startTime, eventData.endTime, repeatWeeks);
       const eventsToCreate = weeklyTimes.map(({ startTime, endTime }, weekIndex) => ({
         ...eventData,
+        clubId: team.clubId,
         id: `event_${Date.now()}_${weekIndex}_${Math.random().toString(36).slice(2, 11)}`,
         startTime,
         endTime,
@@ -1772,7 +1898,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (event.type !== "match") {
         return res.status(400).json({ success: false, error: "Only matches can be cancelled or forfeited" });
       }
-      if (!user.teamIds?.includes(event.teamId)) {
+      if (!event.teamId || !user.teamIds?.includes(event.teamId)) {
         return res.status(403).json({ success: false, error: "You can only update matches for your own team" });
       }
 
@@ -1819,15 +1945,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ success: false, error: "Unauthorized" });
       }
 
-      const user = await storage.getUser(userId);
-      if (!user || !user.roles?.includes("coach")) {
-        return res.status(403).json({ success: false, error: "Only coaches can update events" });
-      }
-      
-      // Get the event to check ownership
       const existingEvent = await storage.getEvent(id);
       if (!existingEvent) {
         return res.status(404).json({ success: false, error: "Event not found" });
+      }
+
+      if (!existingEvent.teamId) {
+        try {
+          const updatedEvent = await updateClubWideEvent({
+            actorUserId: userId,
+            eventId: id,
+            updates,
+          });
+          return res.json({ success: true, event: updatedEvent });
+        } catch (error) {
+          if (error instanceof ClubCalendarError) {
+            return res.status(error.statusCode).json({ success: false, error: error.message });
+          }
+          throw error;
+        }
+      }
+
+      const user = await storage.getUser(userId);
+      if (!user || !user.roles?.includes("coach")) {
+        return res.status(403).json({ success: false, error: "Only coaches can update events" });
       }
       
       // Check if coach owns this team
@@ -1870,6 +2011,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const event = await storage.getEvent(eventId);
       if (!event) {
         return res.status(404).json({ success: false, error: "Event not found" });
+      }
+      if (!event.teamId) {
+        return res.status(400).json({ success: false, error: "Club-wide events do not use team availability" });
       }
       if (isUnplayedMatchOutcome(event.result)) {
         return res.status(409).json({ success: false, error: "Availability cannot be changed for a cancelled or forfeited match" });
@@ -1935,6 +2079,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!event) {
         return res.status(404).json({ success: false, error: "Event not found" });
       }
+      if (!event.teamId) {
+        return res.status(400).json({ success: false, error: "Club-wide events do not use team attendance" });
+      }
       if (isUnplayedMatchOutcome(event.result)) {
         return res.status(409).json({ success: false, error: "Attendance cannot be recorded for a cancelled or forfeited match" });
       }
@@ -1976,15 +2123,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ success: false, error: "Unauthorized" });
       }
 
-      const user = await storage.getUser(userId);
-      if (!user || !user.roles?.includes("coach")) {
-        return res.status(403).json({ success: false, error: "Only coaches can delete events" });
-      }
-      
-      // Get the event to check ownership before deleting
       const existingEvent = await storage.getEvent(id);
       if (!existingEvent) {
         return res.status(404).json({ success: false, error: "Event not found" });
+      }
+
+      if (!existingEvent.teamId) {
+        try {
+          await deleteClubWideEvent({ actorUserId: userId, eventId: id });
+          return res.json({ success: true, message: "Event deleted successfully" });
+        } catch (error) {
+          if (error instanceof ClubCalendarError) {
+            return res.status(error.statusCode).json({ success: false, error: error.message });
+          }
+          throw error;
+        }
+      }
+
+      const user = await storage.getUser(userId);
+      if (!user || !user.roles?.includes("coach")) {
+        return res.status(403).json({ success: false, error: "Only coaches can delete events" });
       }
       
       // Check if coach owns this team
@@ -2082,7 +2240,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ 
         success: true, 
-        matchResults: enrichedResults,
+        matchResults: await filterMatchResultsForUser(userId, enrichedResults),
         _timestamp: Date.now() // Force fresh response
       });
     } catch (error) {
@@ -2143,7 +2301,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ 
         success: true, 
-        matchResults: enrichedResults,
+        matchResults: await filterMatchResultsForUser(userId, enrichedResults),
         _timestamp: Date.now() // Force fresh response
       });
     } catch (error) {
@@ -2152,10 +2310,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/match-results/team/:teamId", async (req, res) => {
+  app.get("/api/match-results/team/:teamId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { teamId } = req.params;
-      const matchResults = await storage.getMatchResultsByTeamId(teamId);
+      const matchResults = await filterMatchResultsForUser(userId, await storage.getMatchResultsByTeamId(teamId));
       res.json({ success: true, matchResults });
     } catch (error) {
       console.error("Get match results by team error:", error);
@@ -2163,12 +2323,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/match-results/fixture/:fixtureId", async (req, res) => {
+  app.get("/api/match-results/fixture/:fixtureId", async (req: any, res) => {
     try {
+      const userId = getUserIdFromSession(req);
+      if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       const { fixtureId } = req.params;
       const matchResult = await storage.getMatchResultByFixtureId(fixtureId);
       
       if (!matchResult) {
+        return res.status(404).json({ success: false, error: "Match result not found" });
+      }
+      const visible = await filterMatchResultsForUser(userId, [matchResult]);
+      if (visible.length === 0) {
         return res.status(404).json({ success: false, error: "Match result not found" });
       }
       
@@ -2319,251 +2485,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
 
-  // Post routes
-  // Session-based posts for username/password users
-  app.get("/api/posts-session", async (req: any, res) => {
-    try {
-      if (!req.session.userId) {
-        return res.status(401).json({ message: "Unauthorized" });
-      }
-      
-      const userId = req.session.userId;
-      const user = await storage.getUser(userId);
-      
-      if (!user || (!user.clubId && user.teamIds.length === 0)) {
-        // User has no club or team associations - return empty
-        return res.json({ success: true, posts: [] });
-      }
-      
-      let allPosts: any[] = [];
-      
-      // Get club-wide posts (posts without specific team) if user has club association
-      if (user.clubId) {
-        const clubPosts = await storage.getPostsByClubId(user.clubId);
-        // Only include club-wide posts (no specific teamId)
-        const clubWidePosts = clubPosts.filter(post => !post.teamId);
-        allPosts.push(...clubWidePosts);
-      }
-      
-      // Role-based team post filtering
-      let relevantTeamIds = [];
-
-      if (user.roles.includes("coach")) {
-        // Coaches: only see posts from teams they manage (in their teamIds)
-        relevantTeamIds.push(...(user.teamIds || []));
-      }
-
-      if (user.roles.includes("parent")) {
-        // Parents: see posts from teams their dependents play on
-        const players = await storage.getPlayersByParentId(userId);
-        const parentTeamIds = players.map(player => player.teamId).filter(Boolean);
-        relevantTeamIds.push(...parentTeamIds);
-      }
-
-      // Remove duplicates
-      relevantTeamIds = Array.from(new Set(relevantTeamIds));
-
-      // Get posts from relevant teams only
-      for (const teamId of relevantTeamIds) {
-        const teamPosts = await storage.getPostsByTeamId(teamId);
-        allPosts.push(...teamPosts);
-      }
-      
-      // Remove duplicates and sort by creation date
-      const uniquePosts = allPosts.filter((post, index, self) => 
-        index === self.findIndex(p => p.id === post.id)
-      );
-      
-      console.log(`[posts-session] User ${user.email} (roles: ${user.roles}, teams: ${user.teamIds?.length || 0}) - returning ${uniquePosts.length} posts`);
-      console.log(`[posts-session] Post details:`, uniquePosts.map(p => ({ id: p.id, title: p.title, teamId: p.teamId, clubId: p.clubId })));
-      
-      res.json({ success: true, posts: uniquePosts });
-    } catch (error) {
-      console.error("Get posts error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch posts" });
-    }
-  });
-
-  // Original Google auth route (keep for when Google auth is re-enabled)
-  app.get("/api/posts", isAuthenticated, async (req: any, res) => {
-    try {
-      const userId = req.user.claims.sub;
-      const user = await storage.getUser(userId);
-      
-      if (!user || (!user.clubId && user.teamIds.length === 0)) {
-        // User has no club or team associations - return empty
-        return res.json({ success: true, posts: [] });
-      }
-      
-      let allPosts: any[] = [];
-      
-      // Get club-wide posts (posts without specific team) if user has club association
-      if (user.clubId) {
-        const clubPosts = await storage.getPostsByClubId(user.clubId);
-        // Only include club-wide posts (no specific teamId)
-        const clubWidePosts = clubPosts.filter(post => !post.teamId);
-        allPosts.push(...clubWidePosts);
-      }
-      
-      // Get team posts for user's teams
-      for (const teamId of user.teamIds) {
-        const teamPosts = await storage.getPostsByTeamId(teamId);
-        allPosts.push(...teamPosts);
-      }
-      
-      // Remove duplicates and sort by creation date
-      const uniquePosts = allPosts.filter((post, index, self) => 
-        index === self.findIndex(p => p.id === post.id)
-      );
-      
-      res.json({ success: true, posts: uniquePosts });
-    } catch (error) {
-      console.error("Get posts error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch posts" });
-    }
-  });
-
-  app.get("/api/posts/team/:teamId", async (req, res) => {
-    try {
-      const { teamId } = req.params;
-      const posts = await storage.getPostsByTeamId(teamId);
-      res.json({ success: true, posts });
-    } catch (error) {
-      console.error("Get posts by team error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch posts" });
-    }
-  });
-
-  app.get("/api/posts/club/:clubId", async (req, res) => {
-    try {
-      const { clubId } = req.params;
-      const posts = await storage.getPostsByClubId(clubId);
-      res.json({ success: true, posts });
-    } catch (error) {
-      console.error("Get posts by club error:", error);
-      res.status(500).json({ success: false, error: "Failed to fetch posts" });
-    }
-  });
-
-  app.post("/api/posts", async (req: any, res) => {
-    try {
-      const { type, title, content, scope, teamId: requestedTeamId } = req.body;
-      
-      if (!type || !title || !content || !scope) {
-        return res.status(400).json({ success: false, error: "Missing required fields" });
-      }
-
-      // Get authenticated user ID from session (secure)
-      let userId = null;
-      if (req.session?.userId) {
-        userId = req.session.userId;
-      } else if (req.user?.claims?.sub) {
-        userId = req.user.claims.sub;
-      }
-
-      if (!userId) {
-        return res.status(401).json({ success: false, error: "Unauthorized" });
-      }
-
-      // Get user and verify permissions
-      const user = await storage.getUser(userId);
-      if (!user) {
-        return res.status(401).json({ success: false, error: "User not found" });
-      }
-
-      if (!user.clubId) {
-        return res.status(403).json({ success: false, error: "You must be associated with a club to create posts" });
-      }
-
-      // Generate unique post ID
-      const postId = `post_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-      
-      // Determine post assignment based on scope and user permissions
-      let teamId = undefined;
-      let clubId = undefined;
-
-      if (scope === "team") {
-        // For team posts, user must be a coach and have teams
-        if (!user.roles?.includes("coach")) {
-          return res.status(403).json({ success: false, error: "Only coaches can create team posts" });
-        }
-        
-        if (!user.teamIds || user.teamIds.length === 0) {
-          return res.status(403).json({ success: false, error: "You must manage a team to create team posts" });
-        }
-        
-        // Validate that teamId is provided
-        if (!requestedTeamId) {
-          return res.status(400).json({ success: false, error: "Team ID is required for team posts" });
-        }
-        
-        // Validate that user manages the requested team
-        if (!user.teamIds.includes(requestedTeamId)) {
-          return res.status(403).json({ success: false, error: "You do not have permission to post to this team" });
-        }
-        
-        // Use the provided teamId
-        teamId = requestedTeamId;
-      } else if (scope === "club") {
-        // For club posts, assign to user's club
-        clubId = user.clubId;
-      } else {
-        return res.status(400).json({ success: false, error: "Invalid post scope" });
-      }
-
-      const newPost = await storage.createPost({
-        id: postId,
-        type,
-        title,
-        content,
-        authorId: userId,
-        authorName: user.firstName && user.lastName ? `${user.firstName} ${user.lastName}` : user.email?.split('@')[0] || 'Unknown',
-        authorRole: user.roles?.includes("coach") ? "Team Manager" : "Club Administrator",
-        teamId,
-        clubId
-      });
-
-      res.json({ success: true, post: newPost });
-    } catch (error) {
-      console.error("Create post error:", error);
-      res.status(500).json({ success: false, error: "Failed to create post" });
-    }
-  });
-
-  app.put("/api/posts/:id", async (req, res) => {
-    try {
-      const { id } = req.params;
-      const updateData = req.body;
-      
-      const updatedPost = await storage.updatePost(id, updateData);
-      
-      if (!updatedPost) {
-        return res.status(404).json({ success: false, error: "Post not found" });
-      }
-
-      res.json({ success: true, post: updatedPost });
-    } catch (error) {
-      console.error("Update post error:", error);
-      res.status(500).json({ success: false, error: "Failed to update post" });
-    }
-  });
-
-  app.delete("/api/posts/:id", async (req, res) => {
-    try {
-      const { id } = req.params;
-      
-      const deleted = await storage.deletePost(id);
-      
-      if (!deleted) {
-        return res.status(404).json({ success: false, error: "Post not found" });
-      }
-
-      res.json({ success: true, message: "Post deleted successfully" });
-    } catch (error) {
-      console.error("Delete post error:", error);
-      res.status(500).json({ success: false, error: "Failed to delete post" });
-    }
-  });
+  // Legacy post routes are registered by registerLegacyPostRoutes and now read/write club messages.
 
   // Award routes
   app.get("/api/awards", async (req, res) => {
@@ -3017,7 +2939,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const user = await storage.getUser(userId);
       if (!user?.email) return res.status(400).json({ success: false, error: "Manager email is required" });
-      const baseUrl = getAppBaseUrl();
+      const baseUrl = getAppBaseUrl(req);
       const clubId = encodeURIComponent(req.params.clubId);
       const link = await createClubStripeOnboardingLink({
         clubId: req.params.clubId,
@@ -3243,6 +3165,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const assignment = assignments.memberAssignments.find((row) => row.assignment.id === payment.memberFeeAssignmentId);
             feeName = assignment?.fee.name || "Coach fee";
             playerName = "Coach";
+          } else if (payment.membershipSubscriptionId) {
+            const { membershipSubscriptions } = await import("@shared/schema");
+            const { db } = await import("./db");
+            const { eq } = await import("drizzle-orm");
+            const [subscription] = await db.select().from(membershipSubscriptions)
+              .where(eq(membershipSubscriptions.id, payment.membershipSubscriptionId));
+            if (subscription) {
+              const player = await storage.getPlayer(subscription.playerId);
+              const club = await storage.getClub(subscription.clubId);
+              feeName = subscription.purchasedTitle;
+              playerName = player?.name || "Unknown";
+              return {
+                ...payment,
+                feeName,
+                playerName,
+                clubName: club?.name || "Club",
+                packageTitle: subscription.purchasedTitle,
+                displayAmount: (payment.amount / 100).toFixed(2),
+              };
+            }
           }
 
           return {
@@ -3338,11 +3280,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/club-manager/fees/:clubId/overview", async (req: any, res) => {
     const userId = getUserIdFromSession(req);
     if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
-    if (!await canManageClub(userId, req.params.clubId)) {
+    const canManage = await canManageClub(userId, req.params.clubId);
+    const actor = await storage.getUser(userId);
+    const financeOnly = Boolean(actor?.roles?.includes("finance")) && !canManage;
+    const belongsToClub = actor?.clubId === req.params.clubId
+      || actor?.activeClubId === req.params.clubId
+      || actor?.clubMemberships?.some((membership) => membership.clubId === req.params.clubId);
+    if (!canManage && !(financeOnly && belongsToClub)) {
       return res.status(403).json({ success: false, error: "ClubManager access required" });
     }
     try {
-      res.json({ success: true, ...(await getClubFeeOverview(req.params.clubId)) });
+      const overview = await getClubFeeOverview(req.params.clubId);
+      if (financeOnly) {
+        res.json({
+          success: true,
+          fees: overview.fees.map((fee: { id: string; name: string; amount: number; dueDate: Date | null }) => ({ id: fee.id, name: fee.name, amount: fee.amount, dueDate: fee.dueDate })),
+          playerAssignments: overview.playerAssignments.map((row: { assignment: { id: string; playerId: string; teamId: string; status: string; amountDue: number; amountPaid: number; season: string | null }; fee: { id: string; name: string; amount: number; dueDate: Date | null }; player: { id: string; name: string }; team: { id: string; name: string } }) => ({
+            assignment: {
+              id: row.assignment.id,
+              playerId: row.assignment.playerId,
+              teamId: row.assignment.teamId,
+              status: row.assignment.status,
+              amountDue: row.assignment.amountDue,
+              amountPaid: row.assignment.amountPaid,
+              season: row.assignment.season,
+            },
+            fee: { id: row.fee.id, name: row.fee.name, amount: row.fee.amount, dueDate: row.fee.dueDate },
+            player: { id: row.player.id, name: row.player.name },
+            team: { id: row.team.id, name: row.team.name },
+          })),
+          memberAssignments: [],
+        });
+        return;
+      }
+      res.json({ success: true, ...overview });
     } catch (error) {
       console.error("Get club fee overview error:", error);
       res.status(500).json({ success: false, error: "Could not load club fee overview" });

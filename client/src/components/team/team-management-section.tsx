@@ -20,6 +20,7 @@ import EditTeamModal from "@/components/modals/edit-team-modal";
 import ManageGuardiansDialog from "@/components/modals/manage-guardians-dialog";
 import TrialistInviteSection from "@/components/team/trialist-invite-section";
 import TrialistRequestsPanel from "@/components/team/trialist-requests-panel";
+import TrialistPromotionPanel from "@/components/team/trialist-promotion-panel";
 
 export default function TeamManagementSection() {
   const { user, hasRole, associateWithClub } = useAuth();
@@ -111,6 +112,17 @@ export default function TeamManagementSection() {
     });
 
     const teamPlayers = playersData?.players || [];
+    const squadQuery = useQuery<{ success: boolean; board: { allocations: Array<{ playerId: string | null; number: number; status: string }>; children: Array<{ playerId: string; allocation: { number: number; status: string } | null }> } }>({
+      queryKey: ["/api/teams", team.id, "squad-numbers"],
+      enabled: Boolean(team?.id),
+    });
+    const squadByPlayer = new Map<string, number>();
+    for (const row of squadQuery.data?.board.allocations ?? []) {
+      if (row.playerId && row.status === "approved") squadByPlayer.set(row.playerId, row.number);
+    }
+    for (const child of squadQuery.data?.board.children ?? []) {
+      if (child.allocation?.status === "approved") squadByPlayer.set(child.playerId, child.allocation.number);
+    }
     const playerCount = teamPlayers.length;
     const totalGames = (team.wins || 0) + (team.draws || 0) + (team.losses || 0);
     const { toast: toastLocal } = useToast();
@@ -267,6 +279,7 @@ export default function TeamManagementSection() {
           </div>
         )}
         {isCoach && <TrialistRequestsPanel teamId={team.id} />}
+        {isCoach && <TrialistPromotionPanel teamId={team.id} />}
 
         {/* Players List */}
         {playersLoading ? (
@@ -290,6 +303,9 @@ export default function TeamManagementSection() {
                 >
                   <span className="flex items-center gap-2 font-medium">
                     {player.name}
+                    {squadByPlayer.has(player.id) && (
+                      <Badge variant="outline" data-testid={`player-squad-number-${player.id}`}>#{squadByPlayer.get(player.id)}</Badge>
+                    )}
                     {player.isTrialist && <Badge variant="secondary">Trialist</Badge>}
                   </span>
                   <div className="flex items-center space-x-2 text-muted-foreground">

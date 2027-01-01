@@ -25,8 +25,11 @@ platform account. Clubs must complete a new Connect onboarding for direct charge
 - Store that endpoint's signing secret in Replit Secrets as
   `STRIPE_CONNECT_WEBHOOK_SECRET_TEST` in the development environment. Never put the
   signing secret in source control or client configuration.
-- Apply the additive schema update with `npm run db:push` against development before
-  running checkout tests.
+- Apply the additive schema update with `npm run db:push`, or apply
+  `migrations/0012_stripe_direct_charges.sql` after the earlier numbered SQL files,
+  against development before running checkout tests. On `tidi`, this Stripe migration
+  is `0012` because `0007` through `0011` already cover registration, calendar, squad
+  numbers, administration, and membership packages.
 
 Stripe's dashboard must allow the platform to create Express connected accounts with
 Stripe-owned pricing and Stripe-managed negative-balance liability. TeamHub does not

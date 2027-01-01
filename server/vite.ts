@@ -8,6 +8,14 @@ import { nanoid } from "nanoid";
 
 const viteLogger = createLogger();
 
+async function resolveViteConfig() {
+  const exported = viteConfig as unknown;
+  if (typeof exported === "function") {
+    return exported({ command: "serve" as const, mode: "development" });
+  }
+  return exported;
+}
+
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -27,7 +35,7 @@ export async function setupVite(app: Express, server: Server) {
   };
 
   const vite = await createViteServer({
-    ...viteConfig,
+    ...(await resolveViteConfig()),
     configFile: false,
     customLogger: {
       ...viteLogger,

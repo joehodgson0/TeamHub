@@ -9,6 +9,7 @@ import AddPlayerModal from "@/components/modals/add-player-modal";
 import DependentDetailsModal from "@/components/modals/dependent-details-modal";
 import ManageGuardiansDialog from "@/components/modals/manage-guardians-dialog";
 import type { Player, Team } from "@shared/schema";
+import { Link } from "wouter";
 
 export default function Dependents() {
   const { user, hasRole } = useAuth();
@@ -26,6 +27,21 @@ export default function Dependents() {
 
   const players = playersData?.players || [];
 
+  const registrationsQuery = useQuery<{ success: boolean; registrations: Array<{ playerId: string; ready: boolean; membershipStatus: string; trialExpiresAt?: string | null }> }>({
+    queryKey: ["/api/registrations/mine"],
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const outstandingConsentQuery = useQuery<{ success: boolean; outstanding: Array<{ playerId: string; required: boolean }> }>({
+    queryKey: ["/api/consent/outstanding"],
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const registrationByPlayer = new Map((registrationsQuery.data?.registrations ?? []).map((row) => [row.playerId, row]));
+  const outstandingByPlayer = new Set(
+    (outstandingConsentQuery.data?.outstanding ?? [])
+      .filter((item) => item.required)
+      .map((item) => item.playerId),
+  );
+
   // Fetch teams data for player teams
   const { data: teamsData } = useQuery<{ success: boolean; teams: Team[] }>({
     queryKey: ['/api/teams/club', user?.clubId],
@@ -33,6 +49,25 @@ export default function Dependents() {
   });
 
   const teams = teamsData?.teams || [];
+  const teamIds = [...new Set(players.map((player) => player.teamId))];
+  const squadQueries = useQuery({
+    queryKey: ["/api/dependents/squad-numbers", teamIds.join(",")],
+    enabled: teamIds.length > 0,
+    queryFn: async () => {
+      const boards = await Promise.all(teamIds.map(async (teamId) => {
+        const response = await fetch(`/api/teams/${teamId}/squad-numbers`, { credentials: "include" });
+        const body = await response.json();
+        return body.board;
+      }));
+      const numbers = new Map<string, number>();
+      for (const board of boards) {
+        for (const child of board?.children ?? []) {
+          if (child.allocation?.status === "approved") numbers.set(child.playerId, child.allocation.number);
+        }
+      }
+      return numbers;
+    },
+  });
 
   const getPlayerTeam = (teamId: string): Team | undefined => {
     return teams.find((team: Team) => team.id === teamId);
@@ -117,8 +152,13 @@ export default function Dependents() {
                         </span>
                       </div>
                       <div className="flex-1 min-w-0">
-                        <h4 className="font-medium" data-testid={`player-name-${player.id}`}>
+                        <h4 className="font-medium flex items-center gap-2" data-testid={`player-name-${player.id}`}>
                           {player.name}
+                          {squadQueries.data?.get(player.id) != null && (
+                            <Badge variant="outline" data-testid={`dependent-squad-number-${player.id}`}>
+                              #{squadQueries.data.get(player.id)}
+                            </Badge>
+                          )}
                         </h4>
                         <div className="flex items-center space-x-2 text-sm text-muted-foreground">
                           <span data-testid={`player-team-${player.id}`}>
@@ -127,12 +167,25 @@ export default function Dependents() {
                           <span>•</span>
                           <span data-testid={`player-age-${player.id}`}>Age {age}</span>
                         </div>
-                        {/* Profile completion indicator */}
-                        {!player.consentPhotograph && (
-                          <Badge variant="outline" className="mt-1 text-xs text-amber-600 border-amber-300">
-                            Details incomplete
-                          </Badge>
+                        {(() => {
+                          const registration = registrationByPlayer.get(player.id);
+                          const incomplete = outstandingByPlayer.has(player.id) || (registration ? !registration.ready : false);
+                          return incomplete ? (
+                            <Badge variant="outline" className="mt-1 text-xs text-amber-600 border-amber-300">
+                              Details incomplete
+                            </Badge>
+                          ) : null;
+                        })()}
+                        {registrationByPlayer.get(player.id)?.trialExpiresAt && (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Trial expires on {new Date(registrationByPlayer.get(player.id)!.trialExpiresAt as string).toLocaleDateString("en-GB")}
+                          </p>
                         )}
+                        <div className="mt-2">
+                          <Link href={`/registration/${player.id}`} className="text-sm text-primary underline-offset-4 hover:underline">
+                            Continue registration
+                          </Link>
+                        </div>
                       </div>
                       {canAddPlayer && (
                         <Button

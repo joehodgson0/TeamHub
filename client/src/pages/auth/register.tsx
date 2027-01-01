@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation, useSearch } from "wouter";
 import { queryClient } from "@/lib/queryClient";
+import { authShellClass, productName } from "@/brand/product";
 
 export default function Register() {
   const [, navigate] = useLocation();
@@ -108,12 +109,12 @@ export default function Register() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/10 to-secondary/10 flex items-center justify-center p-4">
+    <div className={authShellClass}>
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl text-center">Create Account</CardTitle>
           <CardDescription className="text-center">
-            Enter your details to create a new TeamHub account
+            Enter your details to create a new {productName} account
           </CardDescription>
         </CardHeader>
         <CardContent>
