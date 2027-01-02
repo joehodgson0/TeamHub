@@ -1,7 +1,8 @@
 import { Tabs } from 'expo-router';
 import { memo, useCallback, useMemo } from 'react';
-import { LayoutDashboard, Calendar, MessageSquare, Settings, PoundSterling } from 'lucide-react-native';
+import { LayoutDashboard, Calendar, MessageSquare, Settings, PoundSterling, Baby } from 'lucide-react-native';
 import type { ColorValue } from 'react-native';
+import { useUser } from '@/context/UserContext';
 
 type TabIconProps = { color: ColorValue; size: number };
 
@@ -25,8 +26,13 @@ const FeesIcon = memo(({ color, size }: { color: string; size: number }) => (
 const SettingsIcon = memo(({ color, size }: { color: string; size: number }) => (
   <Settings size={size} color={color} />
 ));
+const DependentsIcon = memo(({ color, size }: { color: string; size: number }) => (
+  <Baby size={size} color={color} />
+));
 
 function TabsLayout() {
+  const { user } = useUser();
+  const isParent = Boolean(user?.roles?.includes('parent'));
   // Memoize screen options to prevent recalculation
   const screenOptions = useMemo(() => ({
     headerShown: true,
@@ -49,6 +55,9 @@ function TabsLayout() {
   ), []);
   const renderSettingsIcon = useCallback(({ color, size }: TabIconProps) => (
     <SettingsIcon color={toIconColor(color)} size={size} />
+  ), []);
+  const renderDependentsIcon = useCallback(({ color, size }: TabIconProps) => (
+    <DependentsIcon color={toIconColor(color)} size={size} />
   ), []);
 
   return (
@@ -74,7 +83,9 @@ function TabsLayout() {
         name="dependents"
         options={{
           title: 'Dependents',
-          href: null,
+          tabBarLabel: 'Dependents',
+          tabBarIcon: renderDependentsIcon,
+          href: isParent ? undefined : null,
           lazy: true,
         }}
       />

@@ -1,5 +1,6 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { router } from 'expo-router';
 import { useUser } from '@/context/UserContext';
 import { API_BASE_URL } from '@/lib/config';
 import { apiRequest } from '@/lib/queryClient';
@@ -7,6 +8,7 @@ import { invalidatePlayerData } from '@/lib/queryKeys';
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
+import { DependentStatusBadges } from '@/components/dependents/DependentStatusBadges';
 
 export default function Dependents() {
   const { user, refreshUser } = useUser();
@@ -49,6 +51,25 @@ export default function Dependents() {
   const players = playersData?.players || [];
   const teams = teamsData?.teams || [];
 
+  const { data: registrationsData } = useQuery({
+    queryKey: ['/api/registrations/mine'],
+    queryFn: () => apiRequest('/api/registrations/mine'),
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const { data: outstandingConsentData } = useQuery({
+    queryKey: ['/api/consent/outstanding'],
+    queryFn: () => apiRequest('/api/consent/outstanding'),
+    enabled: Boolean(user && canAddPlayer),
+  });
+  const registrationByPlayer = new Map<string, any>(
+    (registrationsData?.registrations ?? []).map((row: any) => [row.playerId, row]),
+  );
+  const outstandingByPlayer = new Set(
+    (outstandingConsentData?.outstanding ?? [])
+      .filter((item: any) => item.required)
+      .map((item: any) => item.playerId),
+  );
+
   const { data: guardiansData, isLoading: guardiansLoading } = useQuery({
     queryKey: ['/api/players', guardianPlayer?.id, 'guardians'],
     queryFn: () => apiRequest(`/api/players/${guardianPlayer.id}/guardians`),
@@ -85,19 +106,13 @@ export default function Dependents() {
 
   const addPlayerMutation = useMutation({
     mutationFn: async (data: any) => {
-      const response = await fetch(`${API_BASE_URL}/api/players`, {
+      const result = await apiRequest('/api/players', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
-        credentials: 'include',
       });
-      const result = await response.json();
-      
-      // Check if the request failed or if the response indicates failure
-      if (!response.ok || !result.success) {
+      if (!result.success) {
         throw new Error(result.error || 'Failed to add dependent');
       }
-      
       return result;
     },
     onSuccess: async (result) => {
@@ -186,9 +201,16 @@ export default function Dependents() {
             {players.map((player: any) => {
               const team = getPlayerTeam(player.teamId);
               const age = getPlayerAge(player.dateOfBirth);
+              const registration = registrationByPlayer.get(player.id);
 
               return (
-                <View key={player.id} style={styles.playerCard}>
+                <TouchableOpacity
+                  key={player.id}
+                  style={styles.playerCard}
+                  onPress={() => router.push(`/dependents/${player.id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${player.name}`}
+                >
                   <View style={styles.playerAvatar}>
                     <Text style={styles.playerInitials}>
                       {player.name.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2)}
@@ -199,11 +221,19 @@ export default function Dependents() {
                     <Text style={styles.playerDetails}>
                       {team?.name || 'Unknown Team'} • Age {age}
                     </Text>
+                    <DependentStatusBadges
+                      membershipStatus={registration?.membershipStatus || player.membershipStatus}
+                      registrationStatus={registration?.registrationStatus}
+                      ready={registration?.ready}
+                      trialExpiresAt={registration?.trialExpiresAt}
+                      outstandingRequiredConsent={outstandingByPlayer.has(player.id)}
+                      medicalComplete={registration?.medicalComplete}
+                    />
                   </View>
                   <TouchableOpacity style={styles.guardiansButton} onPress={() => setGuardianPlayer(player)}>
                     <Text style={styles.guardiansButtonText}>Parents</Text>
                   </TouchableOpacity>
-                </View>
+                </TouchableOpacity>
               );
             })}
           </View>

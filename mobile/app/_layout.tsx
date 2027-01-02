@@ -21,6 +21,7 @@ function RootLayoutNav() {
     const inTabsGroup = segments[0] === '(tabs)';
     const inTeamInvite = segments[0] === 'team-invite';
     const inAttendance = segments[0] === 'attendance';
+    const inDependentDetail = segments[0] === 'dependents';
     const routeSegments = segments as readonly string[];
     const inClubManagerFlow = inAuthGroup && ['club-manager-apply', 'club-manager-status'].includes(routeSegments[1] || '');
 
@@ -30,7 +31,7 @@ function RootLayoutNav() {
       router.replace(sessionExpired ? '/(auth)/login' : '/(auth)/landing');
     } else if (isAuthenticated && !user?.roles?.length && inTabsGroup) {
       router.replace('/(auth)/role-selection');
-    } else if (isAuthenticated && user?.roles?.length && !inTabsGroup && !inClubManagerFlow && !inAttendance) {
+    } else if (isAuthenticated && user?.roles?.length && !inTabsGroup && !inClubManagerFlow && !inAttendance && !inDependentDetail) {
       router.replace('/(tabs)');
     }
   }, [isAuthenticated, user, segments, isLoading, sessionExpired, router]);
