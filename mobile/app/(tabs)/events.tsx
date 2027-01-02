@@ -1,6 +1,7 @@
 import { useState, useMemo, memo } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl } from 'react-native';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useUser } from '@/context/UserContext';
 import { API_BASE_URL } from '@/lib/config';
 import { invalidateEventData, refreshAllVisibleData } from '@/lib/queryKeys';
@@ -13,6 +14,8 @@ import { getUnplayedMatchOutcomeLabel, isUnplayedMatchOutcome } from '@shared/ev
 import { LocationMapLinks } from '@/components/LocationMapLinks';
 import { AddClubEventModal } from '@/components/modals/AddClubEventModal';
 import { isClubWideEvent } from '@shared/club-event';
+import { isMatchEvent } from '@shared/trialist-event-access';
+import { ParentAvailabilityControls } from '@/components/ParentAvailabilityControls';
 
 type EventRosterPlayer = { id: string; name: string };
 
@@ -199,6 +202,8 @@ const EventAvailabilityBreakdown = memo(function EventAvailabilityBreakdown({
 
 function Events() {
   const { user, hasRole, isClubManager } = useUser();
+  const params = useLocalSearchParams<{ eventId?: string; focus?: string }>();
+  const focusedEventId = typeof params.eventId === 'string' ? params.eventId : undefined;
   const [eventView, setEventView] = useState<'upcoming' | 'past'>('upcoming');
   const [showAddModal, setShowAddModal] = useState(false);
   const [showClubEventModal, setShowClubEventModal] = useState(false);
@@ -404,17 +409,19 @@ function Events() {
     const team = teams.find((t: any) => t.id === event.teamId);
     if (!team) return [];
 
-    return players.filter((player: any) => team.playerIds?.includes(player.id));
+    return players.filter((player: any) => {
+      if (!team.playerIds?.includes(player.id) && player.teamId !== event.teamId) return false;
+      if (isMatchEvent(event.type) && player.membershipStatus && player.membershipStatus !== 'full_member') {
+        return false;
+      }
+      return player.teamId === event.teamId || team.playerIds?.includes(player.id);
+    });
   };
 
   const handleAvailabilityUpdate = (eventId: string, playerId: string, availability: string) => {
     updateAvailabilityMutation.mutate({ eventId, playerId, availability });
   };
 
-  const getPlayerAvailability = (event: any, playerId: string) => {
-    return event?.availability?.[playerId] || 'pending';
-  };
-  
   const isEventCompleted = (event: any) => {
     const eventEndTime = new Date(event.endTime);
     const now = new Date();
@@ -476,13 +483,25 @@ function Events() {
             .filter((event: any) => new Date(event.endTime) >= new Date())
             .slice(0, 6)
             .map((event: any) => (
-              <View key={event.id} style={styles.clubCalendarItem}>
+              <View
+                key={event.id}
+                style={[styles.clubCalendarItem, focusedEventId === event.id && styles.focusedEvent]}
+              >
                 <Text style={styles.clubCalendarItemTitle}>
                   {event.name || (event.type === 'match' && event.opponent ? `vs ${event.opponent}` : event.type)}
                 </Text>
                 <Text style={styles.clubCalendarItemMeta}>
                   {isClubWideEvent(event) ? 'Club-wide' : getTeamName(event.teamId)} · {formatEventDate(event.startTime)}
                 </Text>
+                {!isClubWideEvent(event) && !isUnplayedMatchOutcome(event.result) && getUserPlayersForEvent(event).length > 0 && new Date() < new Date(event.startTime) && (
+                  <ParentAvailabilityControls
+                    eventId={event.id}
+                    players={getUserPlayersForEvent(event)}
+                    availability={event.availability}
+                    disabled={updateAvailabilityMutation.isPending}
+                    onChange={(playerId, availability) => handleAvailabilityUpdate(event.id, playerId, availability)}
+                  />
+                )}
               </View>
             ))}
           {(clubCalendarResponse?.events || []).filter((event: any) => new Date(event.endTime) >= new Date()).length === 0 && (
@@ -532,7 +551,7 @@ function Events() {
               
               const unplayedOutcome = isUnplayedMatchOutcome(event.result) ? event.result : null;
               return (
-              <View key={event.id} style={styles.eventCard}>
+              <View key={event.id} style={[styles.eventCard, focusedEventId === event.id && styles.focusedEvent]}>
                 <View style={styles.eventHeader}>
                   <View style={styles.eventTitleContainer}>
                     {isMatch ? (
@@ -620,62 +639,25 @@ function Events() {
                 {!unplayedOutcome && <EventAvailabilityBreakdown event={event} canManage={!!canManageEvent(event)} />}
 
                 {!unplayedOutcome && !canManageEvent(event) && getUserPlayersForEvent(event).length > 0 && new Date() < new Date(event.startTime) && (
-                  <View style={styles.availabilitySection}>
-                    <Text style={styles.availabilitySectionTitle}>Mark Player Availability:</Text>
-                    {getUserPlayersForEvent(event).map((player: any) => {
-                      const availability = getPlayerAvailability(event, player.id);
-                      return (
-                        <View key={player.id} style={styles.playerAvailabilityCard}>
-                          <View style={styles.playerInfo}>
-                            <Text style={styles.playerName}>
-                              {player.name}
-                            </Text>
-                            <Text style={styles.playerStatus}>
-                              {availability === 'available' ? '✓ Available' : 
-                               availability === 'unavailable' ? '✗ Unavailable' : 
-                               '⏱ Pending'}
-                            </Text>
-                          </View>
-                          <View style={styles.availabilityButtons}>
-                            <TouchableOpacity
-                              style={[
-                                styles.availabilityBtn,
-                                availability === 'available' && styles.availableBtnActive,
-                              ]}
-                              onPress={() => handleAvailabilityUpdate(event.id, player.id, 'available')}
-                              disabled={updateAvailabilityMutation.isPending}
-                            >
-                              <Text
-                                style={[
-                                  styles.availabilityBtnText,
-                                  availability === 'available' && styles.availableBtnTextActive,
-                                ]}
-                              >
-                                ✓
-                              </Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[
-                                styles.availabilityBtn,
-                                availability === 'unavailable' && styles.unavailableBtnActive,
-                              ]}
-                              onPress={() => handleAvailabilityUpdate(event.id, player.id, 'unavailable')}
-                              disabled={updateAvailabilityMutation.isPending}
-                            >
-                              <Text
-                                style={[
-                                  styles.availabilityBtnText,
-                                  availability === 'unavailable' && styles.unavailableBtnTextActive,
-                                ]}
-                              >
-                                ✗
-                              </Text>
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
+                  <ParentAvailabilityControls
+                    eventId={event.id}
+                    players={getUserPlayersForEvent(event)}
+                    availability={event.availability}
+                    disabled={updateAvailabilityMutation.isPending}
+                    onChange={(playerId, availability) => handleAvailabilityUpdate(event.id, playerId, availability)}
+                  />
+                )}
+
+                {!unplayedOutcome && canManageEvent(event) && !isClubWideEvent(event) && getEventParticipationPhase(event.startTime, event.endTime) === 'completed' && (
+                  <TouchableOpacity
+                    style={styles.attendanceButton}
+                    onPress={() => router.push(`/attendance/${event.id}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open pitch-side attendance"
+                    testID={`button-open-attendance-${event.id}`}
+                  >
+                    <Text style={styles.attendanceButtonText}>Record attendance</Text>
+                  </TouchableOpacity>
                 )}
               </View>
             );
@@ -1162,6 +1144,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#6B7280',
     marginTop: 2,
+  },
+  focusedEvent: {
+    borderColor: '#2563EB',
+    borderWidth: 2,
+  },
+  attendanceButton: {
+    marginTop: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#111827',
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  attendanceButtonText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
   },
   emptyContainer: {
     alignItems: 'center',

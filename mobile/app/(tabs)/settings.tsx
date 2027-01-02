@@ -1,16 +1,48 @@
 import { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Alert, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Alert, TouchableOpacity, ScrollView, Switch } from 'react-native';
 import { router } from 'expo-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useUser, clearUserCache } from '@/context/UserContext';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { API_BASE_URL } from '@/lib/config';
+import { queryClient } from '@/lib/queryClient';
+import { registerForPushNotifications } from '@/lib/pushNotifications';
 import { Baby, ChevronRight, Users } from 'lucide-react-native';
 
 export default function Settings() {
   const { user, logout, updateUserRoles } = useUser();
   const [selectedRoles, setSelectedRoles] = useState<Array<'coach' | 'parent'>>([]);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [pushStatus, setPushStatus] = useState<string>('Notifications are requested after you sign in.');
+
+  const { data: preferenceResponse } = useQuery({
+    queryKey: ['/api/push/preferences'],
+    queryFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/push/preferences`, { credentials: 'include' });
+      return response.json();
+    },
+    enabled: !!user,
+  });
+
+  const updatePreferences = useMutation({
+    mutationFn: async (muteGeneral: boolean) => {
+      const response = await fetch(`${API_BASE_URL}/api/push/preferences`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'com.myapp.mobile',
+        },
+        body: JSON.stringify({ muteGeneral }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'Could not save notification settings');
+      return result;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['/api/push/preferences'] }),
+    onError: (error: Error) => Alert.alert('Notifications', error.message),
+  });
 
   useEffect(() => {
     if (user?.roles) {
@@ -215,6 +247,46 @@ export default function Settings() {
         </View>
 
         <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Notifications</Text>
+          <Text style={styles.sectionDescription}>
+            Urgent alerts, attendance requests and reminders always send a push. General club messages follow the switch below.
+          </Text>
+          <View style={styles.preferenceRow}>
+            <View style={styles.managementContent}>
+              <Text style={styles.managementTitle}>Mute general messages</Text>
+              <Text style={styles.managementDescription}>Keep urgent, attendance and reminder alerts on.</Text>
+            </View>
+            <Switch
+              value={Boolean(preferenceResponse?.preferences?.muteGeneral)}
+              onValueChange={(value) => updatePreferences.mutate(value)}
+              accessibilityLabel="Mute general message notifications"
+              testID="switch-mute-general"
+            />
+          </View>
+          <TouchableOpacity
+            style={styles.managementRow}
+            onPress={async () => {
+              const result = await registerForPushNotifications();
+              if (!result.granted) {
+                setPushStatus('Permission was not granted. You can enable notifications in system settings.');
+                return;
+              }
+              setPushStatus(result.registered
+                ? 'This device is registered for TeamHub notifications.'
+                : 'Permission granted. Push registration will complete when the app is configured.');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Enable push notifications"
+          >
+            <View style={styles.managementContent}>
+              <Text style={styles.managementTitle}>Enable push notifications</Text>
+              <Text style={styles.managementDescription}>{pushStatus}</Text>
+            </View>
+            <ChevronRight size={20} color="#6B7280" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.section}>
           <Text style={styles.sectionTitle}>Account Information</Text>
           <View style={styles.infoCard}>
             <Text style={styles.label}>Name</Text>
@@ -352,6 +424,17 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontSize: 13,
     lineHeight: 18,
+  },
+  preferenceRow: {
+    minHeight: 72,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    marginBottom: 10,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   infoCard: {
     padding: 15,

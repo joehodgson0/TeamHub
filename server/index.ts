@@ -6,6 +6,7 @@ import csrf from "csurf";
 import { registerRoutes } from "./routes";
 import { startFeeReminderService } from "./services/feeReminderService";
 import { startMessagingDeliveryService } from "./services/messagingService";
+import { startPushDeliveryService } from "./services/pushNotificationService";
 import { startMembershipPaymentReminderService } from "./services/membershipPaymentReminderService";
 import { initializeStripeConnect } from "./stripeClient";
 import { TIDI_PRODUCTION_ORIGINS } from "@shared/brand";
@@ -100,7 +101,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Brand', 'stripe-signature']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Brand', 'X-Requested-With', 'stripe-signature']
 }));
 
 // Raw body handling for Stripe webhooks (must be before express.json())
@@ -272,6 +273,9 @@ function setupProductionBuild() {
 
     startMessagingDeliveryService();
     console.log('[startup] Messaging delivery background service started');
+
+    startPushDeliveryService();
+    console.log('[startup] Push delivery background service started');
 
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

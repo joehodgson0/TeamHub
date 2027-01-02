@@ -44,6 +44,7 @@ import {
   isClubWideStaffRole,
 } from "@shared/staff-permissions";
 import { isAssignedCoach, isClubStaff, isClubWideStaff, loadActor, membershipRolesForClub } from "./clubAccess";
+import { deliverPushForMessage } from "./pushNotificationService";
 
 const DELIVERY_CHANNELS = ["inbox", "email", "push"] as const;
 const CURRENT_SUBSCRIPTION_STATUSES = ["active", "paused", "cancel_pending"] as const;
@@ -470,6 +471,8 @@ async function deliverMessage(messageId: string) {
     status: "sent",
     sentAt: message.sentAt ?? new Date(),
   }).where(eq(clubMessages.id, messageId));
+
+  await deliverPushForMessage(messageId);
 }
 
 async function toMessageView(message: ClubMessage, unread: boolean): Promise<MessageView> {

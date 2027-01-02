@@ -1,8 +1,10 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Modal } from 'react-native';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useUser } from '@/context/UserContext';
 import { API_BASE_URL } from '@/lib/config';
 import { refreshAllVisibleData } from '@/lib/queryKeys';
+import { actorFromRoles, destinationForNotification } from '@/lib/notificationNavigation';
 import { useMemo, useState, memo } from 'react';
 
 type InboxItem = {
@@ -29,7 +31,9 @@ function kindLabel(kind: string) {
 function MessagesScreen() {
   const { user } = useUser();
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const params = useLocalSearchParams<{ messageId?: string }>();
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const selectedId = openedId || (typeof params.messageId === 'string' ? params.messageId : null);
   const isParentOnly = Boolean(user?.roles?.includes('parent') && !user?.roles?.some((role: string) => role !== 'parent'));
 
   const onRefresh = async () => {
@@ -73,7 +77,7 @@ function MessagesScreen() {
   const selected = detailResponse?.message;
 
   async function openMessage(item: InboxItem) {
-    setSelectedId(item.id);
+    setOpenedId(item.id);
     if (item.unread) {
       await markRead.mutateAsync(item.id);
     }
@@ -114,9 +118,9 @@ function MessagesScreen() {
         )}
       </View>
 
-      <Modal visible={!!selectedId} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedId(null)}>
+      <Modal visible={!!selectedId} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpenedId(null)}>
         <View style={styles.detailContainer}>
-          <TouchableOpacity onPress={() => setSelectedId(null)}>
+          <TouchableOpacity onPress={() => setOpenedId(null)}>
             <Text style={styles.closeText}>Close</Text>
           </TouchableOpacity>
           {selected ? (
@@ -124,6 +128,36 @@ function MessagesScreen() {
               <Text style={styles.detailTitle}>{selected.title}</Text>
               <Text style={styles.meta}>{kindLabel(selected.kind)} · From {selected.senderName}</Text>
               <Text style={styles.detailBody}>{selected.body}</Text>
+              {selected.kind === 'attendance_request' && selected.event?.id ? (
+                <TouchableOpacity
+                  style={styles.cta}
+                  onPress={() => {
+                    const destination = destinationForNotification({
+                      messageId: selected.id,
+                      kind: selected.kind,
+                      eventId: selected.event.id,
+                      actor: actorFromRoles(user?.roles),
+                    });
+                    setOpenedId(null);
+                    router.push({ pathname: destination.pathname as any, params: destination.params });
+                  }}
+                  testID="button-open-attendance-request"
+                >
+                  <Text style={styles.ctaText}>
+                    {user?.roles?.includes('coach') ? 'Open attendance' : 'Respond for your child'}
+                  </Text>
+                </TouchableOpacity>
+              ) : selected.event?.id ? (
+                <TouchableOpacity
+                  style={styles.cta}
+                  onPress={() => {
+                    setOpenedId(null);
+                    router.push({ pathname: '/(tabs)/events', params: { eventId: selected.event.id } });
+                  }}
+                >
+                  <Text style={styles.ctaText}>Open event</Text>
+                </TouchableOpacity>
+              ) : null}
             </>
           ) : (
             <Text style={styles.loadingText}>Loading message...</Text>
@@ -161,6 +195,14 @@ const styles = StyleSheet.create({
   closeText: { color: '#007AFF', fontSize: 16, marginBottom: 16 },
   detailTitle: { fontSize: 22, fontWeight: '700', marginBottom: 8 },
   detailBody: { fontSize: 16, lineHeight: 24, marginTop: 16, color: '#111' },
+  cta: {
+    marginTop: 20,
+    backgroundColor: '#007AFF',
+    borderRadius: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  ctaText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 });
 
 export default memo(MessagesScreen);
