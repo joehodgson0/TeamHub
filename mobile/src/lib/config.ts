@@ -12,3 +12,5 @@ const productionApiUrl =
 export const API_BASE_URL = __DEV__
   ? configuredApiUrl || developmentApiUrl
   : configuredApiUrl || productionApiUrl;
+
+export const WEB_APP_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://teamhubuk.net';

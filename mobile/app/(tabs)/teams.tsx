@@ -8,6 +8,8 @@ import CreateTeamModal from '@/components/modals/CreateTeamModal';
 import { apiRequest, queryClient } from '@/lib/queryClient';
 import TrialistInviteSection from '@/components/teams/TrialistInviteSection';
 import TrialistRequestsPanel from '@/components/teams/TrialistRequestsPanel';
+import { router } from 'expo-router';
+import { DependentStatusBadges } from '@/components/dependents/DependentStatusBadges';
 
 export default function Teams() {
   const { user, refreshUser } = useUser();
@@ -161,6 +163,19 @@ export default function Teams() {
     });
 
     const teamPlayers = playersData?.players || [];
+    const { data: registrationsData } = useQuery({
+      queryKey: ['/api/teams', team.id, 'registrations'],
+      queryFn: async () => {
+        const response = await fetch(`${API_BASE_URL}/api/teams/${team.id}/registrations`, {
+          credentials: 'include',
+        });
+        return response.json();
+      },
+      enabled: Boolean(team?.id),
+    });
+    const registrationByPlayer = new Map<string, any>(
+      (registrationsData?.registrations ?? []).map((row: any) => [row.playerId, row]),
+    );
     const totalGames = (team.wins || 0) + (team.draws || 0) + (team.losses || 0);
 
     return (
@@ -204,12 +219,28 @@ export default function Teams() {
         {teamPlayers.length > 0 && (
           <View style={styles.playersSection}>
             <Text style={styles.playersTitle}>Players:</Text>
-            {teamPlayers.map((player: any) => (
+            {teamPlayers.map((player: any) => {
+              const registration = registrationByPlayer.get(player.id);
+              return (
               <View key={player.id} style={styles.playerItem}>
-                <View style={styles.playerTitleRow}>
-                  <Text style={styles.playerName}>{player.name}</Text>
-                  {player.isTrialist && <Text style={styles.trialistTag}>Trialist</Text>}
-                </View>
+                <TouchableOpacity
+                  style={styles.playerTitleRow}
+                  onPress={() => router.push(`/dependents/${player.id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${player.name}`}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.playerName}>{player.name}</Text>
+                    <DependentStatusBadges
+                      membershipStatus={registration?.membershipStatus || (player.isTrialist ? 'trialist' : 'full_member')}
+                      registrationStatus={registration?.registrationStatus}
+                      ready={registration?.ready}
+                      trialExpiresAt={registration?.trialExpiresAt}
+                      outstandingRequiredConsent={Boolean(registration?.outstandingConsent?.some((item: any) => item.required))}
+                      includeMedical={false}
+                    />
+                  </View>
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.manageParentsButton}
                   onPress={() => {
@@ -220,7 +251,8 @@ export default function Teams() {
                   <Text style={styles.manageParentsText}>Manage parents</Text>
                 </TouchableOpacity>
               </View>
-            ))}
+              );
+            })}
           </View>
         )}
         <TrialistRequestsPanel teamId={team.id} />

@@ -19,6 +19,7 @@ import {
   type MembershipSubscription,
 } from "@shared/schema";
 import { evaluateRegistrationReadiness, isRegistrationFormComplete } from "@shared/registration-readiness";
+import { isMedicalDetailsComplete } from "@shared/dependent-status";
 import { unifyRegistrationPaymentState } from "@shared/registration-payment";
 import { isCurrentMembershipStatus } from "@shared/membership-package-rules";
 import { splitPlayerName } from "@shared/player-name";
@@ -223,6 +224,7 @@ export async function getRegistrationReadiness(playerId: string) {
     registrationStatus: evaluation.ready && registration.membershipStatus === "trialist" ? "ready" : registration.registrationStatus,
     trialExpiresAt: registration.trialExpiresAt,
     outstandingConsent: consent.outstanding,
+    medicalComplete: isMedicalDetailsComplete(player),
     waiver: payments.waiver,
     promotedBy: registration.promotedBy,
     promotedAt: registration.promotedAt,
