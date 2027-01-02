@@ -48,6 +48,13 @@
           "merchantIdentifier": "merchant.com.joehodgson0.teamhub",
           "enableGooglePay": true
         }
+      ],
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#007AFF"
+        }
       ]
     ],
     "experiments": {

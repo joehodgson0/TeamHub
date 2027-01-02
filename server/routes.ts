@@ -24,7 +24,6 @@ import { buildWeeklyEventTimes, MAX_EVENT_REPEAT_WEEKS } from "@shared/event-dur
 import { acceptTeamInvitation, getTeamInvitation, sendTeamInvitation } from "./services/teamInvitationService";
 import { acceptTrialistInvitation, createTrialistRequest, getEligibleTrialistTeams, getMyTrialistRequests, getTeamTrialistRequests, getTrialistInvitation, getTrialistPlayerIds, getTrialistRequestById, reviewTrialistRequest, TrialistRequestError } from "./services/trialistRequestService";
 import { sendWelcomeEmailOnce } from "./services/welcomeEmailService";
-import { getEventParticipationPhase } from "@shared/event-participation";
 import { isUnplayedMatchOutcome } from "@shared/event-outcome";
 import { createClubManagerApplication, getMyClubManagerApplications, getPendingClubManagerApplications, reviewClubManagerApplication, updateClubPlatformCommission } from "./services/clubManagerService";
 import { registerBrandRoutes } from "./brandRoutes";
@@ -43,6 +42,9 @@ import { registerMessagingRoutes } from "./messagingRoutes";
 import { registerLegacyPostRoutes } from "./legacyPostRoutes";
 import { registerStaffRoleRoutes } from "./staffRoleRoutes";
 import { registerKitShopRoutes } from "./kitShopRoutes";
+import { registerPushNotificationRoutes } from "./pushNotificationRoutes";
+import { EventParticipationError, playersWithMembershipStatus, updateEventAttendance, updateEventAvailability } from "./services/eventParticipationService";
+import { eventAttendanceUpdateSchema, eventAvailabilityUpdateSchema } from "@shared/schema";
 import { actorHasClubPermission, canViewPlayerMedical, isClubWideStaff, loadActor, membershipRolesForClub } from "./services/clubAccess";
 import { minimisePlayerFields } from "@shared/staff-permissions";
 import { startPlayerRegistration } from "./services/registrationService";
@@ -112,6 +114,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerLegacyPostRoutes(app);
   registerStaffRoleRoutes(app);
   registerKitShopRoutes(app);
+  registerPushNotificationRoutes(app);
 
   const getUserIdFromSession = (req: any): string | null =>
     req.session?.userId || req.user?.claims?.sub || null;
@@ -1423,7 +1426,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!userId) return res.status(401).json({ success: false, error: "Unauthorized" });
       if (userId !== parentId) return res.status(403).json({ success: false, error: "Access denied" });
 
-      const players = await storage.getPlayersByParentId(parentId);
+      const players = await playersWithMembershipStatus(await storage.getPlayersByParentId(parentId));
       res.json({ success: true, players });
     } catch (error) {
       console.error("Get players by parent error:", error);
@@ -1997,61 +2000,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put("/api/events/:eventId/availability", async (req: any, res) => {
     try {
-      const { eventId } = req.params;
-      const { playerId, availability } = req.body;
-
-      if (!playerId || !availability || !["available", "unavailable", "pending"].includes(availability)) {
-        return res.status(400).json({ 
-          success: false, 
-          error: "Player ID and valid availability status required" 
-        });
-      }
-
-      // Get the event
-      const event = await storage.getEvent(eventId);
-      if (!event) {
-        return res.status(404).json({ success: false, error: "Event not found" });
-      }
-      if (!event.teamId) {
-        return res.status(400).json({ success: false, error: "Club-wide events do not use team availability" });
-      }
-      if (isUnplayedMatchOutcome(event.result)) {
-        return res.status(409).json({ success: false, error: "Availability cannot be changed for a cancelled or forfeited match" });
-      }
-
       const userId = req.session?.userId || req.user?.claims?.sub;
       if (!userId) {
         return res.status(401).json({ success: false, error: "Unauthorized" });
       }
-
-      const [user, player] = await Promise.all([
-        storage.getUser(userId),
-        storage.getPlayer(playerId),
-      ]);
-      if (!user || !player || player.teamId !== event.teamId) {
-        return res.status(403).json({ success: false, error: "You cannot update this player" });
+      const parsed = eventAvailabilityUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: "Player ID and valid availability status required",
+        });
       }
 
-      const isTeamCoach = user.roles?.includes("coach") && user.teamIds?.includes(event.teamId);
-      const isPlayerParent = user.roles?.includes("parent") && await storage.isPlayerGuardian(player.id, user.id);
-      if (!isTeamCoach && !isPlayerParent) {
-        return res.status(403).json({ success: false, error: "You cannot update this player's availability" });
-      }
-
-      if (new Date() >= new Date(event.startTime)) {
-        return res.status(400).json({ success: false, error: "Availability can only be changed before the event starts" });
-      }
-
-      // Update the availability
-      const updatedAvailability = {
-        ...event.availability,
-        [playerId]: availability
-      };
-
-      await storage.updateEvent(eventId, { availability: updatedAvailability });
+      await updateEventAvailability({
+        actorUserId: userId,
+        eventId: req.params.eventId,
+        playerId: parsed.data.playerId,
+        availability: parsed.data.availability,
+      });
 
       res.json({ success: true, message: "Availability updated successfully" });
     } catch (error) {
+      if (error instanceof EventParticipationError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
       console.error("Update availability error:", error);
       res.status(500).json({ success: false, error: "Failed to update availability" });
     }
@@ -2059,49 +2031,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.put("/api/events/:eventId/attendance", async (req: any, res) => {
     try {
-      const { eventId } = req.params;
-      const { playerId, attendance } = req.body;
-
-      if (!playerId || !["attended", "absent"].includes(attendance)) {
-        return res.status(400).json({ success: false, error: "Player ID and valid attendance status required" });
-      }
-
       const userId = req.session?.userId || req.user?.claims?.sub;
       if (!userId) {
         return res.status(401).json({ success: false, error: "Unauthorized" });
       }
-
-      const [event, user, player] = await Promise.all([
-        storage.getEvent(eventId),
-        storage.getUser(userId),
-        storage.getPlayer(playerId),
-      ]);
-      if (!event) {
-        return res.status(404).json({ success: false, error: "Event not found" });
-      }
-      if (!event.teamId) {
-        return res.status(400).json({ success: false, error: "Club-wide events do not use team attendance" });
-      }
-      if (isUnplayedMatchOutcome(event.result)) {
-        return res.status(409).json({ success: false, error: "Attendance cannot be recorded for a cancelled or forfeited match" });
-      }
-      if (!user || !player || player.teamId !== event.teamId) {
-        return res.status(403).json({ success: false, error: "You cannot update this player" });
-      }
-      if (!user.roles?.includes("coach") || !user.teamIds?.includes(event.teamId)) {
-        return res.status(403).json({ success: false, error: "Only this team's coaches can verify attendance" });
-      }
-      if (getEventParticipationPhase(event.startTime, event.endTime) !== "completed") {
-        return res.status(400).json({ success: false, error: "Attendance can only be recorded after the event ends" });
+      const parsed = eventAttendanceUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Player ID and valid attendance status required" });
       }
 
-      const updatedAttendance = {
-        ...(event.attendance || {}),
-        [playerId]: attendance,
-      };
-      await storage.updateEvent(eventId, { attendance: updatedAttendance });
+      await updateEventAttendance({
+        actorUserId: userId,
+        eventId: req.params.eventId,
+        playerId: parsed.data.playerId,
+        attendance: parsed.data.attendance,
+      });
       res.json({ success: true, message: "Attendance updated successfully" });
     } catch (error) {
+      if (error instanceof EventParticipationError) {
+        return res.status(error.statusCode).json({ success: false, error: error.message });
+      }
       console.error("Update attendance error:", error);
       res.status(500).json({ success: false, error: "Failed to update attendance" });
     }

@@ -1966,6 +1966,83 @@ export const clubMessageAudits = pgTable(
   ],
 );
 
+export const devicePushPlatformEnum = z.enum(["ios", "android", "web"]);
+export type DevicePushPlatform = z.infer<typeof devicePushPlatformEnum>;
+
+export const registerPushTokenSchema = z.object({
+  deviceId: z.string().trim().min(1).max(120),
+  expoPushToken: z.string().trim().min(1).max(200),
+  platform: devicePushPlatformEnum,
+});
+export type RegisterPushToken = z.infer<typeof registerPushTokenSchema>;
+
+export const unregisterPushTokenSchema = z.object({
+  deviceId: z.string().trim().min(1).max(120),
+});
+export type UnregisterPushToken = z.infer<typeof unregisterPushTokenSchema>;
+
+export const notificationPreferencesSchema = z.object({
+  muteGeneral: z.boolean(),
+});
+export type NotificationPreferencesInput = z.infer<typeof notificationPreferencesSchema>;
+
+export const eventAvailabilityUpdateSchema = z.object({
+  playerId: z.string().min(1),
+  availability: z.enum(["available", "unavailable", "pending"]),
+});
+export type EventAvailabilityUpdate = z.infer<typeof eventAvailabilityUpdateSchema>;
+
+export const eventAttendanceUpdateSchema = z.object({
+  playerId: z.string().min(1),
+  attendance: z.enum(["attended", "absent"]),
+});
+export type EventAttendanceUpdate = z.infer<typeof eventAttendanceUpdateSchema>;
+
+export const devicePushTokens = pgTable(
+  "device_push_tokens",
+  {
+    id: varchar("id").primaryKey(),
+    userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    deviceId: varchar("device_id").notNull(),
+    expoPushToken: varchar("expo_push_token").notNull(),
+    platform: varchar("platform").$type<DevicePushPlatform>().notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("IDX_device_push_tokens_user_device").on(table.userId, table.deviceId),
+    uniqueIndex("IDX_device_push_tokens_token").on(table.expoPushToken),
+    index("IDX_device_push_tokens_user").on(table.userId),
+    check("device_push_tokens_platform_check", sql`${table.platform} in ('ios', 'android', 'web')`),
+  ],
+);
+
+export const userNotificationPreferences = pgTable("user_notification_preferences", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  muteGeneral: boolean("mute_general").notNull().default(false),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const pushTickets = pgTable(
+  "push_tickets",
+  {
+    id: varchar("id").primaryKey(),
+    deliveryId: varchar("delivery_id").notNull().references(() => clubMessageDeliveries.id, { onDelete: "cascade" }),
+    expoPushToken: varchar("expo_push_token").notNull(),
+    ticketId: varchar("ticket_id"),
+    status: varchar("status").notNull().default("pending"),
+    lastError: varchar("last_error"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    checkedAt: timestamp("checked_at"),
+  },
+  (table) => [
+    index("IDX_push_tickets_status").on(table.status, table.createdAt),
+    index("IDX_push_tickets_delivery").on(table.deliveryId),
+    check("push_tickets_status_check", sql`${table.status} in ('pending', 'ok', 'error')`),
+  ],
+);
+
 // Type exports for Replit Auth
 export type User = typeof users.$inferSelect & {
   clubMemberships?: Array<{ clubId: string; clubName: string; roles: ClubRole[] }>;
@@ -2024,6 +2101,9 @@ export type ClubMessage = typeof clubMessages.$inferSelect;
 export type ClubMessageRecipient = typeof clubMessageRecipients.$inferSelect;
 export type ClubMessageDelivery = typeof clubMessageDeliveries.$inferSelect;
 export type ClubMessageAudit = typeof clubMessageAudits.$inferSelect;
+export type DevicePushToken = typeof devicePushTokens.$inferSelect;
+export type UserNotificationPreference = typeof userNotificationPreferences.$inferSelect;
+export type PushTicket = typeof pushTickets.$inferSelect;
 export type StaffRoleAudit = typeof staffRoleAudits.$inferSelect;
 export type KitCatalogueItem = typeof kitCatalogueItems.$inferSelect;
 export type KitCatalogueVariant = typeof kitCatalogueVariants.$inferSelect;

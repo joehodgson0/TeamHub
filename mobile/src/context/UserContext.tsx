@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { API_BASE_URL } from '@/lib/config';
+import { unregisterPushNotifications } from '@/lib/pushNotifications';
 import { queryClient } from '@/lib/queryClient';
 import { installSessionFetchInterceptor } from '@/lib/sessionFetch';
 import {
@@ -136,6 +137,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      await unregisterPushNotifications();
       await fetch(`${API_BASE_URL}/api/auth/logout-traditional`, {
         method: 'POST',
         credentials: 'include',
